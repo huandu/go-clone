@@ -53,7 +53,7 @@ node2.Next = node3
 node3.Next = node1
 
 // We must use `Slowly` to clone a circular linked list.
-node := Slowly(node1).(*ListNode)
+node := clone.Slowly(node1).(*ListNode)
 
 for i := 0; i < 10; i++ {
     fmt.Println(node.Data)
@@ -77,7 +77,7 @@ original := &MyType{
 }
 
 // The type of cloned is *MyType instead of interface{}.
-cloned := Clone(original)
+cloned := clone.Clone(original)
 println(cloned.Foo) // Output: bar
 ```
 
