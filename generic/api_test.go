@@ -59,3 +59,22 @@ func TestMarkAsAPI(t *testing.T) {
 	a.Assert(v.Foo == orignal.Foo)
 	a.Assert(v.P == &orignal)
 }
+
+func TestNilInterface(t *testing.T) {
+	for name, f := range map[string]func(any) any{
+		"Clone":  Clone[any],
+		"Slowly": Slowly[any],
+		"Wrap":   Wrap[any],
+		"Unwrap": Unwrap[any],
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := f(nil); got != nil {
+				t.Fatalf("got %#v, want nil", got)
+			}
+			var ptr *MyType
+			if got := f(ptr); got != ptr {
+				t.Fatalf("got %#v, want a nil *MyType", got)
+			}
+		})
+	}
+}

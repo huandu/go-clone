@@ -30,7 +30,7 @@ var (
 )
 
 // Wrap creates a wrapper of v, which must be a pointer.
-// If v is not a pointer, Wrap simply returns v and do nothing.
+// If v is a nil pointer or is not a pointer, Wrap returns v unchanged.
 //
 // The wrapper is a deep clone of v's value. It holds a shadow copy to v internally.
 //
@@ -50,7 +50,7 @@ func Wrap(v interface{}) interface{} {
 	val := reflect.ValueOf(v)
 	pt := val.Type()
 
-	if val.Kind() != reflect.Ptr {
+	if val.Kind() != reflect.Ptr || val.IsNil() {
 		return v
 	}
 
