@@ -21,29 +21,24 @@ type Allocator = clone.Allocator
 type AllocatorMethods = clone.AllocatorMethods
 type Cloner = clone.Cloner
 
-// A nil interface has no dynamic type to assert to T.
-func result[T any](v any) T {
-	if v == nil {
-		var zero T
-		return zero
-	}
-	return v.(T)
-}
-
 func Clone[T any](t T) T {
-	return result[T](clone.Clone(t))
+	v, _ := clone.Clone(t).(T)
+	return v
 }
 
 func Slowly[T any](t T) T {
-	return result[T](clone.Slowly(t))
+	v, _ := clone.Slowly(t).(T)
+	return v
 }
 
 func Wrap[T any](t T) T {
-	return result[T](clone.Wrap(t))
+	v, _ := clone.Wrap(t).(T)
+	return v
 }
 
 func Unwrap[T any](t T) T {
-	return result[T](clone.Unwrap(t))
+	v, _ := clone.Unwrap(t).(T)
+	return v
 }
 
 func Undo[T any](t T) {
