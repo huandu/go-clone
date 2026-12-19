@@ -23,6 +23,8 @@ type testSimple struct {
 func TestWrap(t *testing.T) {
 	a := assert.New(t)
 	a.Equal(Wrap(nil), nil)
+	var ptr *testType
+	a.Assert(Wrap(ptr) == ptr)
 
 	orig := &testType{
 		Foo: "abcd",
