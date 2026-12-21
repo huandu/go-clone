@@ -9,7 +9,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -18,9 +20,10 @@ import (
 // Each test runs a GC before it checks the clone, so a clone that lost a value
 // to the collector shows up as a wrong or corrupted field.
 //
-// These tests can't prove that every store runs the write barrier: a missed
-// barrier only loses data in a narrow timing window that tests can't hit on
-// purpose. TestHasPointers covers the choice between the two paths instead.
+// A missed write barrier only loses a pointer in a narrow timing window.
+// TestCloneRetainsShallowPointersAcrossGC tries to widen that window with a
+// finalizer and a GC goroutine, but it is still timing dependent.
+// TestHasPointers covers the choice between the two paths instead.
 
 var cloneFuncsForTest = []struct {
 	name string
@@ -358,5 +361,104 @@ func TestCloneNonScalarStrings(t *testing.T) {
 		if stringData(got.s) == stringData(src.s) || stringData(got.list[0]) == stringData(src.list[0]) {
 			t.Errorf("%s: cloned string shares its bytes with the source", where)
 		}
+	}
+}
+
+type wbTarget struct {
+	id int
+}
+
+type wbShallowHolder struct {
+	ptrs  []unsafe.Pointer
+	funcs []func() int
+}
+
+// TestCloneRetainsShallowPointersAcrossGC runs GC while cloning values that
+// shallow-copy pointers: a private []unsafe.Pointer, a private []func() and a
+// pointer to an array of unsafe.Pointer. Each pointed-to target has a finalizer.
+// If a pointer is written without a write barrier into an object allocated
+// during a mark cycle, the target can be finalized while the clone still holds
+// it. The clones stay alive until after the finalizer flags are checked.
+//
+// This is a timing-dependent regression test, not a proof. It catches the raw
+// copy bugs on older versions of this package in most runs on a multicore
+// machine.
+func TestCloneRetainsShallowPointersAcrossGC(t *testing.T) {
+	for _, cf := range cloneFuncsForTest {
+		t.Run(cf.name, func(t *testing.T) {
+			const count = 16384
+
+			ptrFin := make([]int32, count)
+			funcFin := make([]int32, count)
+			arrayFin := make([]int32, count)
+			clones := make([]wbShallowHolder, 0, count)
+			arrayClones := make([]*[2]unsafe.Pointer, 0, count)
+
+			started, stop, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(done)
+				close(started)
+				for {
+					runtime.GC()
+					select {
+					case <-stop:
+						return
+					default:
+					}
+				}
+			}()
+
+			stopped := false
+			stopGC := func() {
+				if !stopped {
+					stopped = true
+					close(stop)
+					<-done
+				}
+			}
+			defer stopGC()
+
+			<-started
+			for i := 0; i < count; i++ {
+				ptrTarget := &wbTarget{id: i}
+				funcTarget := &wbTarget{id: i}
+				arrayTarget := &wbTarget{id: i}
+				idx := i
+				runtime.SetFinalizer(ptrTarget, func(*wbTarget) { atomic.StoreInt32(&ptrFin[idx], 1) })
+				runtime.SetFinalizer(funcTarget, func(*wbTarget) { atomic.StoreInt32(&funcFin[idx], 1) })
+				runtime.SetFinalizer(arrayTarget, func(*wbTarget) { atomic.StoreInt32(&arrayFin[idx], 1) })
+
+				func() {
+					src := wbShallowHolder{
+						ptrs:  []unsafe.Pointer{unsafe.Pointer(ptrTarget)},
+						funcs: []func() int{func() int { return funcTarget.id }},
+					}
+					clones = append(clones, cf.fn(src).(wbShallowHolder))
+					arrayClones = append(arrayClones, cf.fn(&[2]unsafe.Pointer{unsafe.Pointer(arrayTarget)}).(*[2]unsafe.Pointer))
+				}()
+			}
+
+			stopGC()
+			time.Sleep(10 * time.Millisecond)
+			runtime.GC()
+
+			report := func(name string, fin []int32) {
+				t.Helper()
+				finalized := 0
+				for _, v := range fin {
+					if atomic.LoadInt32(&v) != 0 {
+						finalized++
+					}
+				}
+				if finalized != 0 {
+					t.Errorf("%s: %d/%d targets were finalized while clones still held them; a pointer was stored without a write barrier", name, finalized, len(fin))
+				}
+			}
+			report("ptrs", ptrFin)
+			report("funcs", funcFin)
+			report("array", arrayFin)
+			runtime.KeepAlive(clones)
+			runtime.KeepAlive(arrayClones)
+		})
 	}
 }
