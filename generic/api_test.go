@@ -78,3 +78,16 @@ func TestNilInterface(t *testing.T) {
 		})
 	}
 }
+
+func TestResultPanicsOnWrongType(t *testing.T) {
+	a := assert.New(t)
+	a.Equal(result[*MyType](nil), (*MyType)(nil))
+	a.Equal(result[error](nil), nil)
+
+	defer func() {
+		if recover() == nil {
+			t.Fatal("result[*MyType] of a *int did not panic")
+		}
+	}()
+	result[*MyType](new(int))
+}

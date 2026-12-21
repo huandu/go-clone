@@ -21,24 +21,28 @@ type Allocator = clone.Allocator
 type AllocatorMethods = clone.AllocatorMethods
 type Cloner = clone.Cloner
 
+func result[T any](v any) T {
+	if v == nil {
+		var zero T
+		return zero
+	}
+	return v.(T)
+}
+
 func Clone[T any](t T) T {
-	v, _ := clone.Clone(t).(T)
-	return v
+	return result[T](clone.Clone(t))
 }
 
 func Slowly[T any](t T) T {
-	v, _ := clone.Slowly(t).(T)
-	return v
+	return result[T](clone.Slowly(t))
 }
 
 func Wrap[T any](t T) T {
-	v, _ := clone.Wrap(t).(T)
-	return v
+	return result[T](clone.Wrap(t))
 }
 
 func Unwrap[T any](t T) T {
-	v, _ := clone.Unwrap(t).(T)
-	return v
+	return result[T](clone.Unwrap(t))
 }
 
 func Undo[T any](t T) {
