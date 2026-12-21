@@ -151,8 +151,11 @@ func isWrapped(val reflect.Value) bool {
 		return false
 	}
 
-	_, ok := wrapped.Load(uintptr(val.Pointer()))
-	return ok
+	// A pointer to the first field of a wrapped struct, or to the first element
+	// of a wrapped array, has the wrapper's address too, so the address alone
+	// does not identify a wrapped value.
+	origin := originOf(val)
+	return origin.IsValid() && origin.Type().Elem() == val.Type().Elem()
 }
 
 // originOf returns the original pointer stored for a wrapped value.

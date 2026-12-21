@@ -101,6 +101,42 @@ func TestWrappedPointerDetectionOnOddTypes(t *testing.T) {
 	a.Equal(&arr, Unwrap(wrappedArr))
 }
 
+// TestUnwrapAndUndoOnPointersIntoWrappedValue covers pointers that share the
+// wrapper's address but have another type: a pointer to the first field of a
+// wrapped struct, or to the first element of a wrapped array. They are not
+// wrapped values, so Unwrap must return them unchanged and Undo must do nothing.
+func TestUnwrapAndUndoOnPointersIntoWrappedValue(t *testing.T) {
+	a := assert.New(t)
+
+	type inner struct {
+		N int
+	}
+	type outer struct {
+		First inner
+		Name  string
+	}
+
+	orig := &outer{First: inner{N: 1}, Name: "orig"}
+	w := Wrap(orig).(*outer)
+	first := &w.First
+	first.N = 2
+
+	a.Equal(Unwrap(first), first)
+	Undo(first)
+	a.Equal(first.N, 2)
+	a.Assert(Unwrap(w) == orig)
+
+	arr := &[2]int{1, 2}
+	wa := Wrap(arr).(*[2]int)
+	elem := &wa[0]
+	*elem = 3
+
+	a.Equal(Unwrap(elem), elem)
+	Undo(elem)
+	a.Equal(*elem, 3)
+	a.Assert(Unwrap(wa) == arr)
+}
+
 // TestWrapDoesNotLeakRegistryEntries verifies that the address registry used to
 // detect wrapped values does not prevent the wrapper (or the value it wraps)
 // from being collected, and that entries are dropped once a wrapper is
