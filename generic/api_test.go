@@ -60,6 +60,15 @@ func TestMarkAsAPI(t *testing.T) {
 	a.Assert(v.P == &orignal)
 }
 
+func TestWrapDefinedPointer(t *testing.T) {
+	type intPtr *int
+	var original intPtr = new(int)
+	wrapped := Wrap(original)
+	if wrapped == nil || wrapped == original || Unwrap(wrapped) != original {
+		t.Fatal("expected a distinct wrapper that unwraps to the original pointer")
+	}
+}
+
 func TestNilInterface(t *testing.T) {
 	for name, f := range map[string]func(any) any{
 		"Clone":  Clone[any],

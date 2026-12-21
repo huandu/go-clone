@@ -92,7 +92,12 @@ func Wrap(v interface{}) interface{} {
 	})
 	runtime.KeepAlive(pw)
 
-	return field.Addr().Interface()
+	// Addr returns *T even when the caller passed a defined pointer type.
+	result := field.Addr()
+	if result.Type() != pt {
+		result = result.Convert(pt)
+	}
+	return result.Interface()
 }
 
 // wrapperTypeOf returns the internal wrapper type of the pointer type pt.
