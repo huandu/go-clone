@@ -153,7 +153,7 @@ func (a *Allocator) loadStructType(t reflect.Type) (st structType) {
 	}
 
 	num := t.NumField()
-	zeroFeilds := make([]structFieldSize, 0, num)
+	zeroFields := make([]structFieldSize, 0, num)
 	pointerFields := make([]structFieldType, 0, num)
 
 	// Find pointer fields in depth-first order.
@@ -164,7 +164,7 @@ func (a *Allocator) loadStructType(t reflect.Type) (st structType) {
 		tag := field.Tag.Get(fieldTagName)
 
 		if tag == fieldTagValueSkip || tag == fieldTagValueSkipAlias {
-			zeroFeilds = append(zeroFeilds, structFieldSize{
+			zeroFields = append(zeroFields, structFieldSize{
 				Index:       i,
 				Offset:      field.Offset,
 				Size:        uintptr(ft.Size()),
@@ -208,8 +208,8 @@ func (a *Allocator) loadStructType(t reflect.Type) (st structType) {
 
 	st = structType{}
 
-	if len(zeroFeilds) != 0 {
-		st.ZeroFields = append(st.ZeroFields, zeroFeilds...)
+	if len(zeroFields) != 0 {
+		st.ZeroFields = append(st.ZeroFields, zeroFields...)
 	}
 
 	if len(pointerFields) != 0 {

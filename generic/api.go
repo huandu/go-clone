@@ -5,7 +5,7 @@
 // It also provides a wrapper to protect a pointer from any unexpected mutation.
 //
 // This package is only a proxy to original go-clone package with generic support.
-// To minimize the maintenace cost, there is no doc in this package.
+// To minimize the maintenance cost, there is no doc in this package.
 // Please read the document in https://pkg.go.dev/github.com/huandu/go-clone instead.
 package clone
 

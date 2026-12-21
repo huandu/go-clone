@@ -50,14 +50,14 @@ func TestMarkAsAPI(t *testing.T) {
 	MarkAsOpaquePointer(reflect.TypeOf(&MyPointer{}))
 
 	n := 0
-	orignal := MyPointer{
+	original := MyPointer{
 		Foo: &n,
 	}
-	orignal.P = &orignal
+	original.P = &original
 
-	v := Clone(orignal)
-	a.Assert(v.Foo == orignal.Foo)
-	a.Assert(v.P == &orignal)
+	v := Clone(original)
+	a.Assert(v.Foo == original.Foo)
+	a.Assert(v.P == &original)
 }
 
 func TestNilInterface(t *testing.T) {
