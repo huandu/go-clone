@@ -54,6 +54,25 @@ func TestWrap(t *testing.T) {
 	a.Assert(orig == actual)
 }
 
+func TestWrapDefinedPointer(t *testing.T) {
+	type intPtr *int
+	n := 42
+	var original intPtr = &n
+	result := Wrap(original)
+	wrapped, ok := result.(intPtr)
+	if !ok {
+		t.Fatalf("Wrap returned %T, want %T", result, original)
+	}
+	if wrapped == nil || wrapped == original || *wrapped != n {
+		t.Fatal("Wrap did not return an independent copy")
+	}
+	*wrapped = 0
+	Undo(wrapped)
+	if *wrapped != 42 || Unwrap(wrapped) != original {
+		t.Fatal("Undo or Unwrap lost the original value")
+	}
+}
+
 func TestWrapScalarPtr(t *testing.T) {
 	a := assert.New(t)
 	i := 123
