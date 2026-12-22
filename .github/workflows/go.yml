@@ -108,3 +108,13 @@ jobs:
           name: coverage
           path: covprofile.cov
           if-no-files-found: error
+
+      # The Coveralls badge was removed from the README because nothing has
+      # uploaded a profile to Coveralls since #27 rewrote CI. Show the total
+      # on the run summary instead: no external service and no extra token.
+      - name: Coverage summary
+        run: |
+          echo "### Coverage" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          go tool cover -func=covprofile.cov | tail -1 >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
