@@ -75,9 +75,10 @@ type cloneState struct {
 }
 
 type visit struct {
-	p     uintptr
-	extra int
-	t     reflect.Type
+	p uintptr
+	t reflect.Type
+	// Slices can start at the same address but have different bounds.
+	len, cap int
 }
 
 type visitMap map[visit]reflect.Value
@@ -252,28 +253,19 @@ func (state *cloneState) cloneSlice(v reflect.Value) reflect.Value {
 
 	t := v.Type()
 	num := v.Len()
+	c := v.Cap()
 
+	var vst visit
 	if state.visited != nil {
-		vst := visit{
-			p:     v.Pointer(),
-			extra: num,
-			t:     t,
-		}
-
+		vst = visit{p: v.Pointer(), t: t, len: num, cap: c}
 		if val, ok := state.visited[vst]; ok {
 			return val
 		}
 	}
 
-	c := v.Cap()
 	nv := state.allocator.MakeSlice(t, num, c)
 
 	if state.visited != nil {
-		vst := visit{
-			p:     v.Pointer(),
-			extra: num,
-			t:     t,
-		}
 		state.visited[vst] = nv
 	}
 
@@ -695,11 +687,7 @@ func (fix *fixState) fixSlice(v reflect.Value) (copied reflect.Value, changed in
 
 	l := v.Len()
 	p := unsafe.Pointer(v.Pointer())
-	vst := visit{
-		p:     uintptr(p),
-		extra: l,
-		t:     t,
-	}
+	vst := visit{p: uintptr(p), t: t, len: l, cap: v.Cap()}
 
 	if _, ok := fix.fixed[vst]; ok {
 		return

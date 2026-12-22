@@ -78,6 +78,22 @@ func TestSlowlyDefinedPointerCycle(t *testing.T) {
 	}
 }
 
+func TestSlowlySliceCapacity(t *testing.T) {
+	data := []int{1, 2, 3}
+	full, limited := data[:1], data[:1:1]
+	for _, src := range [][][]int{{full, limited, full}, {limited, full, limited}} {
+		dst := Slowly(src).([][]int)
+		for i := range src {
+			if cap(dst[i]) != cap(src[i]) {
+				t.Errorf("slice %d: got capacity %d, want %d", i, cap(dst[i]), cap(src[i]))
+			}
+		}
+		if &dst[0][0] != &dst[2][0] || &dst[0][0] == &data[0] {
+			t.Fatal("repeated slices should share a copy of the original data")
+		}
+	}
+}
+
 func TestClonePrivateFieldsInMapValues(t *testing.T) {
 	type entry struct {
 		value  *int
