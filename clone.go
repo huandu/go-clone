@@ -402,7 +402,7 @@ func shadowCopy(src reflect.Value, p unsafe.Pointer) {
 	reflect.NewAt(src.Type(), p).Elem().Set(readable(src))
 }
 
-// fix tranverses v to update all pointer values in state.invalid.
+// fix traverses v to update all pointer values in state.invalid.
 func (state *cloneState) fix(v reflect.Value) {
 	if state == nil || len(state.invalid) == 0 {
 		return
