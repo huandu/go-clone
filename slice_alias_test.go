@@ -56,7 +56,10 @@ func TestTwoPassCompatibleTypes(t *testing.T) {
 	data := []int{1, 2, 3}
 	a := data[:2]
 	b := *(*[]myInt)(unsafe.Pointer(&a))
-	type pair struct{ a []int; b []myInt }
+	type pair struct {
+		a []int
+		b []myInt
+	}
 	d := Slowly(pair{a: a, b: b}).(pair)
 	if uintptr(unsafe.Pointer(&d.a[0])) != uintptr(unsafe.Pointer(&d.b[0])) {
 		t.Fatal("compatible types did not share backing")
@@ -83,7 +86,10 @@ func TestTwoPassIncompatibleTypes(t *testing.T) {
 		Len:  3 * int(unsafe.Sizeof((*int)(nil))),
 		Cap:  3 * int(unsafe.Sizeof((*int)(nil))),
 	}))
-	type pair struct{ p []*int; b []byte }
+	type pair struct {
+		p []*int
+		b []byte
+	}
 	d := Slowly(pair{p: ptrs, b: raw}).(pair)
 	// Must not treat byte view as pointer-bearing; GC safety check below.
 	runtime.GC()
@@ -253,9 +259,18 @@ func TestTwoPassMixedPointerBitmap(t *testing.T) {
 }
 
 func TestTwoPassPointerOffsets(t *testing.T) {
-	type s1 struct{ a int; b *int }
-	type s2 struct{ x int; y *int }
-	type s3 struct{ a int; b int }
+	type s1 struct {
+		a int
+		b *int
+	}
+	type s2 struct {
+		x int
+		y *int
+	}
+	type s3 struct {
+		a int
+		b int
+	}
 	if got := pointerOffsets(reflect.TypeOf(s1{})); !reflect.DeepEqual(got, []uintptr{8}) {
 		t.Fatalf("s1 offsets: %v", got)
 	}
@@ -301,8 +316,14 @@ func BenchmarkSlowlyManySlices(b *testing.B) {
 // Two element types with the same size but different pointer bitmaps must NOT
 // share a backing array: otherwise the GC could lose a pointer.
 func TestTwoPassIncompatiblePointerBitmapNoMerge(t *testing.T) {
-	type withPtr struct{ a int; b *int }
-	type noPtr struct{ a int; b int }
+	type withPtr struct {
+		a int
+		b *int
+	}
+	type noPtr struct {
+		a int
+		b int
+	}
 	if reflect.TypeOf(withPtr{}).Size() == 0 || reflect.TypeOf(noPtr{}).Size() != reflect.TypeOf(withPtr{}).Size() {
 		t.Skip("layout assumption does not hold on this arch")
 	}
