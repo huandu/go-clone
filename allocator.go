@@ -30,10 +30,6 @@ var defaultAllocator = &Allocator{
 type Allocator struct {
 	parent *Allocator
 
-	// twoPassSliceAlias selects the two-pass slice alias clone for CloneSlowly.
-	// Used by tests to run the shared corpus in both modes.
-	twoPassSliceAlias bool
-
 	pool      unsafe.Pointer
 	new       func(pool unsafe.Pointer, t reflect.Type) reflect.Value
 	makeSlice func(pool unsafe.Pointer, t reflect.Type, len, cap int) reflect.Value
@@ -125,42 +121,30 @@ func (a *Allocator) clone(val reflect.Value, inCustomFunc bool) reflect.Value {
 
 // CloneSlowly recursively deep clone val to a new value with memory allocated from a.
 // It marks all cloned values internally, thus it can clone v with cycle pointer.
+// When called from a custom clone func (inCustomFunc), it uses the single-pass
+// path so that skipCustomFuncValue prevents infinite recursion.
 func (a *Allocator) CloneSlowly(val reflect.Value) reflect.Value {
 	return a.cloneSlowly(val, true)
-}
-
-// CloneSlowlyTwoPass works like CloneSlowly but preserves backing-array sharing
-// between overlapping slice views of compatible types in a single deep clone.
-// It performs a read-only scan first to plan and allocate merged backing arrays,
-// then clones values into the pre-allocated destinations.
-func (a *Allocator) CloneSlowlyTwoPass(val reflect.Value) reflect.Value {
-	if !val.IsValid() {
-		return val
-	}
-	return cloneSlowlyTwoPass(a, val)
 }
 
 func (a *Allocator) cloneSlowly(val reflect.Value, inCustomFunc bool) reflect.Value {
 	if !val.IsValid() {
 		return val
 	}
-	if a.twoPassSliceAlias && !inCustomFunc {
-		return cloneSlowlyTwoPass(a, val)
-	}
-
-	state := &cloneState{
-		allocator: a,
-		visited:   visitMap{},
-		invalid:   invalidPointers{},
-	}
 
 	if inCustomFunc {
-		state.skipCustomFuncValue = val
+		state := &cloneState{
+			allocator:           a,
+			visited:             visitMap{},
+			invalid:             invalidPointers{},
+			skipCustomFuncValue: val,
+		}
+		cloned := state.clone(val)
+		state.fix(cloned)
+		return cloned
 	}
 
-	cloned := state.clone(val)
-	state.fix(cloned)
-	return cloned
+	return cloneSlowlyTwoPass(a, val)
 }
 
 func (a *Allocator) loadStructType(t reflect.Type) (st structType) {

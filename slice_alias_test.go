@@ -14,7 +14,7 @@ func TestTwoPassSameStartDifferentCap(t *testing.T) {
 	full, limited := data[:1], data[:1:1]
 	type pair struct{ a, b []int }
 	for _, order := range []pair{{full, limited}, {limited, full}} {
-		d := SlowlyTwoPass(order).(pair)
+		d := Slowly(order).(pair)
 		if cap(d.a) != cap(order.a) || cap(d.b) != cap(order.b) {
 			t.Fatalf("cap wrong: got %d,%d want %d,%d", cap(d.a), cap(d.b), cap(order.a), cap(order.b))
 		}
@@ -31,7 +31,7 @@ func TestTwoPassDisjointCapLimited(t *testing.T) {
 	data := []int{1, 2, 3, 4}
 	a, b := data[:1:1], data[3:]
 	type pair struct{ a, b []int }
-	d := SlowlyTwoPass(pair{a, b}).(pair)
+	d := Slowly(pair{a, b}).(pair)
 	if &d.a[0] == &d.b[0] {
 		t.Fatal("expected independent allocations")
 	}
@@ -41,7 +41,7 @@ func TestTwoPassOverlappingOffsets(t *testing.T) {
 	data := []int{1, 2, 3, 4, 5}
 	a, b := data[:3], data[2:5]
 	type pair struct{ a, b []int }
-	d := SlowlyTwoPass(pair{a, b}).(pair)
+	d := Slowly(pair{a, b}).(pair)
 	if uintptr(unsafe.Pointer(&d.b[0])) != uintptr(unsafe.Pointer(&d.a[0]))+2*unsafe.Sizeof(int(0)) {
 		t.Fatalf("overlapping views not sharing: %v %v", d.a, d.b)
 	}
@@ -57,7 +57,7 @@ func TestTwoPassCompatibleTypes(t *testing.T) {
 	a := data[:2]
 	b := *(*[]myInt)(unsafe.Pointer(&a))
 	type pair struct{ a []int; b []myInt }
-	d := SlowlyTwoPass(pair{a: a, b: b}).(pair)
+	d := Slowly(pair{a: a, b: b}).(pair)
 	if uintptr(unsafe.Pointer(&d.a[0])) != uintptr(unsafe.Pointer(&d.b[0])) {
 		t.Fatal("compatible types did not share backing")
 	}
@@ -84,7 +84,7 @@ func TestTwoPassIncompatibleTypes(t *testing.T) {
 		Cap:  3 * int(unsafe.Sizeof((*int)(nil))),
 	}))
 	type pair struct{ p []*int; b []byte }
-	d := SlowlyTwoPass(pair{p: ptrs, b: raw}).(pair)
+	d := Slowly(pair{p: ptrs, b: raw}).(pair)
 	// Must not treat byte view as pointer-bearing; GC safety check below.
 	runtime.GC()
 	runtime.GC()
@@ -105,7 +105,7 @@ func TestTwoPassPointerElementsGCSafety(t *testing.T) {
 	}
 	a, b := data[:3], data[1:4]
 	type pair struct{ a, b []*node }
-	d := SlowlyTwoPass(pair{a, b}).(pair)
+	d := Slowly(pair{a, b}).(pair)
 	runtime.GC()
 	runtime.GC()
 	for i := range d.a {
@@ -134,7 +134,7 @@ func TestTwoPassCycleOverlap(t *testing.T) {
 	}
 	a, b := nodes[:3], nodes[1:4]
 	type pair struct{ a, b []*node }
-	d := SlowlyTwoPass(pair{a, b}).(pair)
+	d := Slowly(pair{a, b}).(pair)
 	if d.a[0].next != d.a[1] || d.a[1].next != d.a[2] || d.a[2].next != d.b[2] || d.b[2].next != d.a[0] {
 		t.Fatal("cycle broken across overlapping views")
 	}
@@ -147,7 +147,7 @@ func TestTwoPassNilAndEmpty(t *testing.T) {
 	var nilSlice []int
 	empty := make([]int, 0, 10)
 	type holder struct{ a, b, c []int }
-	d := SlowlyTwoPass(holder{nilSlice, empty, []int{1, 2}}).(holder)
+	d := Slowly(holder{nilSlice, empty, []int{1, 2}}).(holder)
 	if d.a != nil {
 		t.Fatal("nil slice not preserved")
 	}
@@ -159,13 +159,11 @@ func TestTwoPassNilAndEmpty(t *testing.T) {
 	}
 }
 
-// Run the entire shared clone corpus in two-pass mode as well.
+// Run the entire shared clone corpus through Slowly's scan + clone path as well.
 func TestTwoPassSharedCorpus(t *testing.T) {
 	for name, fn := range testFuncMap {
 		t.Run(name, func(t *testing.T) {
-			a := FromHeap()
-			a.twoPassSliceAlias = true
-			fn(t, a)
+			fn(t, FromHeap())
 		})
 	}
 }
@@ -186,7 +184,7 @@ func TestTwoPassGCStress(t *testing.T) {
 		}
 		a, b, c := data[:2], data[1:n-1], data[n-2:]
 		type holder struct{ a, b, c []*payload }
-		d := SlowlyTwoPass(holder{a, b, c}).(holder)
+		d := Slowly(holder{a, b, c}).(holder)
 		runtime.GC()
 		for i := range d.a {
 			if d.a[i] == nil || d.a[i].v != i {
@@ -243,7 +241,7 @@ func TestTwoPassMixedPointerBitmap(t *testing.T) {
 		p []*node
 		b []byte
 	}
-	d := SlowlyTwoPass(holder{p: ptrs, b: bytes}).(holder)
+	d := Slowly(holder{p: ptrs, b: bytes}).(holder)
 	runtime.GC()
 	runtime.GC()
 	for i := range d.p {
@@ -275,7 +273,7 @@ func TestTwoPassPointerOffsets(t *testing.T) {
 	}
 }
 
-func BenchmarkSlowlyTwoPassOverlappingViews(b *testing.B) {
+func BenchmarkSlowlyOverlappingViews(b *testing.B) {
 	data := make([]int, 64)
 	for i := range data {
 		data[i] = i
@@ -284,11 +282,11 @@ func BenchmarkSlowlyTwoPassOverlappingViews(b *testing.B) {
 	src := pair{a: data[:32], b: data[4:36], c: data[8:40]}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = SlowlyTwoPass(src)
+		_ = Slowly(src)
 	}
 }
 
-func BenchmarkSlowlyTwoPassManySlices(b *testing.B) {
+func BenchmarkSlowlyManySlices(b *testing.B) {
 	type S struct{ s []int }
 	src := make([]S, 200)
 	for i := range src {
@@ -296,7 +294,7 @@ func BenchmarkSlowlyTwoPassManySlices(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = SlowlyTwoPass(src)
+		_ = Slowly(src)
 	}
 }
 
@@ -321,7 +319,7 @@ func TestTwoPassIncompatiblePointerBitmapNoMerge(t *testing.T) {
 		p []withPtr
 		n []noPtr
 	}
-	d := SlowlyTwoPass(holder{src, alias}).(holder)
+	d := Slowly(holder{src, alias}).(holder)
 	// The representative type for any segment containing withPtr must carry
 	// the pointer bitmap, so d.p[0].b survives GC.
 	runtime.GC()
@@ -336,7 +334,7 @@ func TestTwoPassTouchingRangesNotMerged(t *testing.T) {
 	data := []int{1, 2, 3, 4}
 	a, b := data[:2:2], data[2:4]
 	type pair struct{ a, b []int }
-	d := SlowlyTwoPass(pair{a, b}).(pair)
+	d := Slowly(pair{a, b}).(pair)
 	if uintptr(unsafe.Pointer(&d.a[1]))+unsafe.Sizeof(int(0)) == uintptr(unsafe.Pointer(&d.b[0])) {
 		// Adjacent in the same allocation would be acceptable only if merged;
 		// here they should be two independent allocations.
@@ -365,7 +363,7 @@ func TestTwoPassDifferentElemSizeNoMerge(t *testing.T) {
 		w []int64
 		b []byte
 	}
-	d := SlowlyTwoPass(holder{data, bytes}).(holder)
+	d := Slowly(holder{data, bytes}).(holder)
 	runtime.GC()
 	runtime.GC()
 	if d.w[0] != 1 || d.w[3] != 4 {
@@ -381,7 +379,7 @@ func TestTwoPassCapLimitAppend(t *testing.T) {
 	data := []int{1, 2, 3, 4}
 	a, b := data[:1:1], data[1:4]
 	type pair struct{ a, b []int }
-	d := SlowlyTwoPass(pair{a, b}).(pair)
+	d := Slowly(pair{a, b}).(pair)
 	d.a = append(d.a, 99)
 	if d.b[0] != 2 || d.b[1] != 3 || d.b[2] != 4 {
 		t.Fatalf("cap-limited append clobbered sibling view: %v", d.b)

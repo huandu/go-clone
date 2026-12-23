@@ -49,24 +49,20 @@ func clone(allocator *Allocator, v interface{}) interface{} {
 // Slowly recursively deep clone v to a new value in heap.
 // It marks all cloned values internally, thus it can clone v with cycle pointer.
 //
-// Slowly works exactly the same as Clone. See Clone doc for more details.
-func Slowly(v interface{}) interface{} {
-	return cloner.CloneSlowly(v)
-}
-
-// SlowlyTwoPass works like Slowly but also preserves backing-array sharing
-// between overlapping slice views that have compatible element types, so that
-// cloning s[:1] and s[:1:1] (or s[:3] and s[1:]) yields views into one cloned
-// backing array with their original len and cap intact.
-//
+// Slowly preserves backing-array sharing between overlapping slice views that
+// have compatible element types: cloning s[:1] and s[:1:1] (or s[:3] and s[1:])
+// yields views into one cloned backing array with their original len and cap
+// intact, just as two pointers to one object clone into one shared object.
 // Views whose element types are not compatible (different element size or
 // incompatible GC pointer layouts) are treated as unrelated memory regions and
 // cloned into separate backing arrays.
 //
-// It performs a read-only scan before cloning, so it is slower than Slowly and
-// is intended for cases where preserving slice aliasing matters.
-func SlowlyTwoPass(v interface{}) interface{} {
-	return cloner.CloneSlowlyTwoPass(v)
+// It performs a read-only scan before cloning to plan the merged backing
+// arrays, so it is slower than Clone and is intended for cases where cycle
+// pointers or slice aliasing matter. Otherwise Slowly works the same as Clone.
+// See Clone doc for more details.
+func Slowly(v interface{}) interface{} {
+	return cloner.CloneSlowly(v)
 }
 
 func cloneSlowly(allocator *Allocator, v interface{}) interface{} {
