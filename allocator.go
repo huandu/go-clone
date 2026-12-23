@@ -232,22 +232,25 @@ func (a *Allocator) loadStructType(t reflect.Type) (st structType) {
 	return
 }
 
-func (a *Allocator) lookupStructType(t reflect.Type) (st structType, ok bool) {
-	var v interface{}
-	current := a
+// Only explicit MarkAsScalar registrations are inherited. Computed field
+// lists depend on the allocator's IsScalar and custom clone functions.
+type scalarMarker struct{}
 
-	for current != nil {
-		v, ok = current.cachedStructTypes.Load(t)
-
-		if ok {
-			st = v.(structType)
-			return
+func (a *Allocator) lookupStructType(t reflect.Type) (structType, bool) {
+	for current := a; current != nil; current = current.parent {
+		v, ok := current.cachedStructTypes.Load(t)
+		if !ok {
+			continue
 		}
-
-		current = current.parent
+		if _, marked := v.(scalarMarker); marked {
+			return zeroStructType, true
+		}
+		if current == a {
+			return v.(structType), true
+		}
 	}
 
-	return
+	return structType{}, false
 }
 
 func (a *Allocator) isOpaquePointer(t reflect.Type) (ok bool) {
@@ -282,7 +285,7 @@ func (a *Allocator) MarkAsScalar(t reflect.Type) {
 		return
 	}
 
-	a.cachedStructTypes.Store(t, zeroStructType)
+	a.cachedStructTypes.Store(t, scalarMarker{})
 }
 
 // MarkAsOpaquePointer marks t as an opaque pointer so that all clone methods will copy t by value.
