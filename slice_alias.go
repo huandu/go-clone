@@ -282,6 +282,20 @@ func planSliceHeaders(views []sliceView, allocator *Allocator) map[visit]reflect
 		})
 	}
 
+	// If no segment merged more than one view, every view gets its own backing
+	// array — exactly what the clone pass would allocate on its own. Returning
+	// nil skips the header array, the pending map, and all pending lookups.
+	merged := false
+	for _, seg := range segs {
+		if seg.hi > seg.lo+1 {
+			merged = true
+			break
+		}
+	}
+	if !merged {
+		return nil
+	}
+
 	pending := make(map[visit]reflect.Value, len(views))
 	// All slice headers live in one backing array so they escape once total.
 	hdrs := make([]sliceHeader, len(views))
@@ -331,7 +345,7 @@ func cloneSlowlyTwoPass(allocator *Allocator, v reflect.Value) reflect.Value {
 
 	state := &cloneState{
 		allocator:     allocator,
-		visited:       visitMap{},
+		visited:       make(visitMap, len(scan.visited)),
 		invalid:       invalidPointers{},
 		pendingSlices: planSliceHeaders(scan.views, allocator),
 	}
