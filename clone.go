@@ -54,6 +54,21 @@ func Slowly(v interface{}) interface{} {
 	return cloner.CloneSlowly(v)
 }
 
+// SlowlyTwoPass works like Slowly but also preserves backing-array sharing
+// between overlapping slice views that have compatible element types, so that
+// cloning s[:1] and s[:1:1] (or s[:3] and s[1:]) yields views into one cloned
+// backing array with their original len and cap intact.
+//
+// Views whose element types are not compatible (different element size or
+// incompatible GC pointer layouts) are treated as unrelated memory regions and
+// cloned into separate backing arrays.
+//
+// It performs a read-only scan before cloning, so it is slower than Slowly and
+// is intended for cases where preserving slice aliasing matters.
+func SlowlyTwoPass(v interface{}) interface{} {
+	return cloner.CloneSlowlyTwoPass(v)
+}
+
 func cloneSlowly(allocator *Allocator, v interface{}) interface{} {
 	if v == nil {
 		return nil
@@ -69,6 +84,10 @@ type cloneState struct {
 	visited   visitMap
 	invalid   invalidPointers
 
+	// pendingSlices holds pre-allocated slice headers whose elements have not
+	// been cloned yet. It is only used by the two-pass slice alias clone.
+	pendingSlices map[visit]reflect.Value
+
 	// The value that should not be cloned by custom func.
 	// It's useful to avoid infinite loop when custom func calls allocator.Clone().
 	skipCustomFuncValue reflect.Value
@@ -77,6 +96,7 @@ type cloneState struct {
 type visit struct {
 	p     uintptr
 	extra int
+	cap   int
 	t     reflect.Type
 }
 
@@ -252,28 +272,33 @@ func (state *cloneState) cloneSlice(v reflect.Value) reflect.Value {
 
 	t := v.Type()
 	num := v.Len()
+	c := v.Cap()
+	vst := visit{
+		p:     v.Pointer(),
+		extra: num,
+		cap:   c,
+		t:     t,
+	}
 
 	if state.visited != nil {
-		vst := visit{
-			p:     v.Pointer(),
-			extra: num,
-			t:     t,
-		}
-
 		if val, ok := state.visited[vst]; ok {
-			return val
+			if _, pending := state.pendingSlices[vst]; !pending {
+				return val
+			}
 		}
 	}
 
-	c := v.Cap()
-	nv := state.allocator.MakeSlice(t, num, c)
+	var nv reflect.Value
+	if state.pendingSlices != nil {
+		nv = state.pendingSlices[vst]
+		delete(state.pendingSlices, vst)
+	}
+
+	if !nv.IsValid() {
+		nv = state.allocator.MakeSlice(t, num, c)
+	}
 
 	if state.visited != nil {
-		vst := visit{
-			p:     v.Pointer(),
-			extra: num,
-			t:     t,
-		}
 		state.visited[vst] = nv
 	}
 
