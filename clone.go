@@ -93,11 +93,18 @@ type cloneState struct {
 	skipCustomFuncValue reflect.Value
 }
 
+// visit identifies a node during cloning. For slices, extra is len and cap is
+// cap; both are packed into a single uint64 field "bounds" to keep the struct
+// at 32 bytes (the same size as before cap was tracked), which matters because
+// it is the key of several hot maps.
 type visit struct {
-	p     uintptr
-	extra int
-	cap   int
-	t     reflect.Type
+	p      uintptr
+	bounds uint64 // (cap << 32) | len for slices; 0 otherwise
+	t      reflect.Type
+}
+
+func makeSliceVisit(p uintptr, length, cap int, t reflect.Type) visit {
+	return visit{p: p, bounds: uint64(uint32(cap))<<32 | uint64(uint32(length)), t: t}
 }
 
 type visitMap map[visit]reflect.Value
@@ -273,12 +280,7 @@ func (state *cloneState) cloneSlice(v reflect.Value) reflect.Value {
 	t := v.Type()
 	num := v.Len()
 	c := v.Cap()
-	vst := visit{
-		p:     v.Pointer(),
-		extra: num,
-		cap:   c,
-		t:     t,
-	}
+	vst := makeSliceVisit(v.Pointer(), num, c, t)
 
 	if state.visited != nil {
 		if val, ok := state.visited[vst]; ok {
@@ -720,11 +722,7 @@ func (fix *fixState) fixSlice(v reflect.Value) (copied reflect.Value, changed in
 
 	l := v.Len()
 	p := unsafe.Pointer(v.Pointer())
-	vst := visit{
-		p:     uintptr(p),
-		extra: l,
-		t:     t,
-	}
+	vst := makeSliceVisit(uintptr(p), l, 0, t)
 
 	if _, ok := fix.fixed[vst]; ok {
 		return

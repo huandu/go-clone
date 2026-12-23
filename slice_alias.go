@@ -166,7 +166,7 @@ func (s *scanState) scan(v reflect.Value) {
 		}
 		t := v.Type()
 		num, c := v.Len(), v.Cap()
-		if !s.mark(visit{p: v.Pointer(), extra: num, cap: c, t: t}) {
+		if !s.mark(makeSliceVisit(v.Pointer(), num, c, t)) {
 			return
 		}
 		elem := t.Elem()
@@ -238,7 +238,16 @@ func planSliceHeaders(views []sliceView, allocator *Allocator) map[visit]reflect
 		return views[i].t.String() < views[j].t.String()
 	})
 
-	var segs []*sliceSegment
+	// Sorted views belonging to one segment are contiguous, so a segment can
+	// record an index range [lo, hi) into views instead of a []*sliceView.
+	type segInfo struct {
+		start, end uintptr
+		elemSize   uintptr
+		rep        reflect.Type
+		repPtrs    []uintptr
+		lo, hi     int
+	}
+	var segs []segInfo
 	for i := range views {
 		v := &views[i]
 		if v.data == 0 || v.cap == 0 || v.elemSize == 0 {
@@ -247,12 +256,11 @@ func planSliceHeaders(views []sliceView, allocator *Allocator) map[visit]reflect
 		end := v.data + uintptr(v.cap)*v.elemSize
 
 		if len(segs) > 0 {
-			seg := segs[len(segs)-1]
-			// Overlap must be strictly greater than zero bytes.
+			seg := &segs[len(segs)-1]
 			if v.data < seg.end && v.elemSize == seg.elemSize &&
 				(v.data-seg.start)%seg.elemSize == 0 &&
 				(pointerOffsetsSubset(v.ptrs, seg.repPtrs) || pointerOffsetsSubset(seg.repPtrs, v.ptrs)) {
-				seg.views = append(seg.views, v)
+				seg.hi = i + 1
 				if end > seg.end {
 					seg.end = end
 				}
@@ -263,17 +271,21 @@ func planSliceHeaders(views []sliceView, allocator *Allocator) map[visit]reflect
 			}
 		}
 
-		segs = append(segs, &sliceSegment{
-			start:   v.data,
-			end:     end,
+		segs = append(segs, segInfo{
+			start:    v.data,
+			end:      end,
 			elemSize: v.elemSize,
-			rep:     v.elem,
-			repPtrs: v.ptrs,
-			views:   []*sliceView{v},
+			rep:      v.elem,
+			repPtrs:  v.ptrs,
+			lo:       i,
+			hi:       i + 1,
 		})
 	}
 
-	pending := make(map[visit]reflect.Value)
+	pending := make(map[visit]reflect.Value, len(views))
+	// All slice headers live in one backing array so they escape once total.
+	hdrs := make([]sliceHeader, len(views))
+	hi := 0
 	for _, seg := range segs {
 		span := seg.end - seg.start
 		numElems := span / seg.elemSize
@@ -281,22 +293,20 @@ func planSliceHeaders(views []sliceView, allocator *Allocator) map[visit]reflect
 			numElems++
 		}
 		nv := allocator.MakeSlice(reflect.SliceOf(seg.rep), int(numElems), int(numElems))
-
-		// Allocate all slice headers of this segment in one array so they escape
-		// once rather than once per view.
-		hdrs := make([]sliceHeader, len(seg.views))
-		for i, v := range seg.views {
+		for i := seg.lo; i < seg.hi; i++ {
+			v := &views[i]
 			off := v.data - seg.start
 			// Derive the element address through reflect rather than uintptr
 			// arithmetic so checkptr can verify the pointer stays in-bounds.
 			elemPtr := nv.Index(int(off / seg.elemSize)).Addr().UnsafePointer()
-			hdrs[i] = sliceHeader{
+			hdrs[hi] = sliceHeader{
 				Data: elemPtr,
 				Len:  v.length,
 				Cap:  v.cap,
 			}
-			final := reflect.NewAt(v.t, unsafe.Pointer(&hdrs[i])).Elem()
-			pending[visit{p: v.data, extra: v.length, cap: v.cap, t: v.t}] = final
+			final := reflect.NewAt(v.t, unsafe.Pointer(&hdrs[hi])).Elem()
+			pending[makeSliceVisit(v.data, v.length, v.cap, v.t)] = final
+			hi++
 		}
 	}
 
@@ -315,7 +325,7 @@ func cloneSlowlyTwoPass(allocator *Allocator, v reflect.Value) reflect.Value {
 
 	scan := &scanState{
 		allocator: allocator,
-		visited:   make(map[visit]struct{}),
+		visited:   make(map[visit]struct{}, 64),
 	}
 	scan.scan(v)
 
