@@ -105,7 +105,7 @@ func Wrap(v interface{}) interface{} {
 // The wrapper is
 //
 //	struct {
-//	    T      <elem of pt>   // embedded, always at offset 0
+//	    T      <elem of pt>   // always at offset 0
 //	    Origin unsafe.Pointer
 //	}
 //
@@ -125,9 +125,8 @@ func wrapperTypeOf(pt reflect.Type) reflect.Type {
 
 	created := reflect.StructOf([]reflect.StructField{
 		{
-			Name:      "T",
-			Type:      pt.Elem(),
-			Anonymous: true,
+			Name: "T",
+			Type: pt.Elem(),
 		},
 		{
 			Name: "Origin",
