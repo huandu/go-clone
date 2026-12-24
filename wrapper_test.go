@@ -4,6 +4,7 @@
 package clone
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/huandu/go-assert"
@@ -159,4 +160,31 @@ func TestUndo(t *testing.T) {
 
 	Undo(wrapped)
 	a.Equal(orig, wrapped)
+}
+
+func TestWrapPointerWithMethods(t *testing.T) {
+	original := bytes.NewBufferString("original")
+	wrapped := Wrap(&original).(**bytes.Buffer)
+	(*wrapped).WriteString(" changed")
+	if original.String() != "original" || (*wrapped).String() != "original changed" {
+		t.Fatal("wrapped buffer is not an independent copy")
+	}
+	Undo(wrapped)
+	if (*wrapped).String() != "original" || *wrapped == original {
+		t.Fatal("Undo did not restore an independent copy")
+	}
+	if Unwrap(wrapped) != &original {
+		t.Fatal("Unwrap did not return the original pointer")
+	}
+}
+
+func TestWrapNestedPointers(t *testing.T) {
+	n := 1
+	p := &n
+	pp := &p
+	wrapped := Wrap(&pp).(***int)
+	***wrapped = 2
+	if n != 1 || Unwrap(wrapped) != &pp {
+		t.Fatal("wrapping nested pointers did not preserve the original")
+	}
 }
