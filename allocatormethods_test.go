@@ -119,3 +119,43 @@ func TestAllocatorMethodsPool(t *testing.T) {
 	// 1 for MakeChan.
 	a.Equal(pool2Called, 1)
 }
+
+func TestAllocatorParentStructCache(t *testing.T) {
+	type item struct{ Value int }
+	type box struct{ Item item }
+
+	parent := FromHeap()
+	src := reflect.ValueOf(box{Item: item{1}})
+	// Both structs can be copied by value in the parent.
+	parent.Clone(src)
+
+	child := NewAllocator(nil, &AllocatorMethods{Parent: parent})
+	child.SetCustomFunc(reflect.TypeOf(item{}), func(_ *Allocator, old, dst reflect.Value) {
+		dst.Set(reflect.ValueOf(item{2}))
+	})
+
+	for _, clone := range []func(reflect.Value) reflect.Value{child.Clone, child.CloneSlowly} {
+		if got := clone(src).Interface().(box).Item.Value; got != 2 {
+			t.Errorf("child ignored custom function: got %d, want 2", got)
+		}
+	}
+	if got := parent.Clone(src).Interface().(box).Item.Value; got != 1 {
+		t.Errorf("parent used child's custom function: got %d, want 1", got)
+	}
+}
+
+func TestAllocatorParentScalarPolicy(t *testing.T) {
+	type record struct{ Data []byte }
+	parent := NewAllocator(nil, &AllocatorMethods{
+		IsScalar: func(k reflect.Kind) bool { return k == reflect.Slice || IsScalar(k) },
+	})
+	src := record{Data: []byte{1}}
+	parent.Clone(reflect.ValueOf(src))
+
+	child := NewAllocator(nil, &AllocatorMethods{Parent: parent, IsScalar: IsScalar})
+	got := child.Clone(reflect.ValueOf(src)).Interface().(record)
+	got.Data[0] = 2
+	if src.Data[0] != 1 {
+		t.Error("child shared the slice despite overriding the parent's scalar policy")
+	}
+}
