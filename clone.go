@@ -49,7 +49,18 @@ func clone(allocator *Allocator, v interface{}) interface{} {
 // Slowly recursively deep clone v to a new value in heap.
 // It marks all cloned values internally, thus it can clone v with cycle pointer.
 //
-// Slowly works exactly the same as Clone. See Clone doc for more details.
+// Slowly preserves backing-array sharing between overlapping slice views that
+// have compatible element types: cloning s[:1] and s[:1:1] (or s[:3] and s[1:])
+// yields views into one cloned backing array with their original len and cap
+// intact, just as two pointers to one object clone into one shared object.
+// Views whose element types are not compatible (different element size or
+// incompatible GC pointer layouts) are treated as unrelated memory regions and
+// cloned into separate backing arrays.
+//
+// It performs a read-only scan before cloning to plan the merged backing
+// arrays, so it is slower than Clone and is intended for cases where cycle
+// pointers or slice aliasing matter. Otherwise Slowly works the same as Clone.
+// See Clone doc for more details.
 func Slowly(v interface{}) interface{} {
 	return cloner.CloneSlowly(v)
 }
@@ -69,15 +80,27 @@ type cloneState struct {
 	visited   visitMap
 	invalid   invalidPointers
 
+	// pendingSlices holds pre-allocated slice headers whose elements have not
+	// been cloned yet. It is only used by the two-pass slice alias clone.
+	pendingSlices map[visit]reflect.Value
+
 	// The value that should not be cloned by custom func.
 	// It's useful to avoid infinite loop when custom func calls allocator.Clone().
 	skipCustomFuncValue reflect.Value
 }
 
+// visit identifies a node during cloning. For slices, extra is len and cap is
+// cap; both are packed into a single uint64 field "bounds" to keep the struct
+// at 32 bytes (the same size as before cap was tracked), which matters because
+// it is the key of several hot maps.
 type visit struct {
-	p     uintptr
-	extra int
-	t     reflect.Type
+	p      uintptr
+	bounds uint64 // (cap << 32) | len for slices; 0 otherwise
+	t      reflect.Type
+}
+
+func makeSliceVisit(p uintptr, length, cap int, t reflect.Type) visit {
+	return visit{p: p, bounds: uint64(uint32(cap))<<32 | uint64(uint32(length)), t: t}
 }
 
 type visitMap map[visit]reflect.Value
@@ -252,28 +275,28 @@ func (state *cloneState) cloneSlice(v reflect.Value) reflect.Value {
 
 	t := v.Type()
 	num := v.Len()
+	c := v.Cap()
+	vst := makeSliceVisit(v.Pointer(), num, c, t)
 
 	if state.visited != nil {
-		vst := visit{
-			p:     v.Pointer(),
-			extra: num,
-			t:     t,
-		}
-
 		if val, ok := state.visited[vst]; ok {
-			return val
+			if _, pending := state.pendingSlices[vst]; !pending {
+				return val
+			}
 		}
 	}
 
-	c := v.Cap()
-	nv := state.allocator.MakeSlice(t, num, c)
+	var nv reflect.Value
+	if state.pendingSlices != nil {
+		nv = state.pendingSlices[vst]
+		delete(state.pendingSlices, vst)
+	}
+
+	if !nv.IsValid() {
+		nv = state.allocator.MakeSlice(t, num, c)
+	}
 
 	if state.visited != nil {
-		vst := visit{
-			p:     v.Pointer(),
-			extra: num,
-			t:     t,
-		}
 		state.visited[vst] = nv
 	}
 
@@ -695,11 +718,7 @@ func (fix *fixState) fixSlice(v reflect.Value) (copied reflect.Value, changed in
 
 	l := v.Len()
 	p := unsafe.Pointer(v.Pointer())
-	vst := visit{
-		p:     uintptr(p),
-		extra: l,
-		t:     t,
-	}
+	vst := makeSliceVisit(uintptr(p), l, 0, t)
 
 	if _, ok := fix.fixed[vst]; ok {
 		return

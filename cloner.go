@@ -21,7 +21,8 @@ func (c Cloner) Clone(v interface{}) interface{} {
 }
 
 // CloneSlowly clones v with given allocator.
-// It can clone v with cycle pointer.
+// It can clone v with cycle pointer and preserves backing-array sharing between
+// overlapping slice views of compatible types. See Slowly for more details.
 func (c Cloner) CloneSlowly(v interface{}) interface{} {
 	return cloneSlowly(c.allocator, v)
 }
