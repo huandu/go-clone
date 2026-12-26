@@ -327,12 +327,12 @@ func planSliceHeaders(views []sliceView, allocator *Allocator) map[visit]reflect
 	return pending
 }
 
-// cloneSlowlyTwoPass performs a read-only first pass to collect all slice views,
+// cloneSlowly performs a read-only first pass to collect all slice views,
 // merges overlapping views of compatible types into shared backing arrays, and
 // then runs the clone pass with every slice destination pre-allocated. Because
 // all slice backing arrays exist before the clone pass starts, cyclic pointers
 // through slices are handled by the ordinary visited/invalidPointers mechanism.
-func cloneSlowlyTwoPass(allocator *Allocator, v reflect.Value) reflect.Value {
+func (allocator *Allocator) cloneSlowly(v reflect.Value, inCustomFunc bool) reflect.Value {
 	if !v.IsValid() {
 		return v
 	}
@@ -348,6 +348,10 @@ func cloneSlowlyTwoPass(allocator *Allocator, v reflect.Value) reflect.Value {
 		visited:       make(visitMap, len(scan.visited)),
 		invalid:       invalidPointers{},
 		pendingSlices: planSliceHeaders(scan.views, allocator),
+	}
+
+	if inCustomFunc {
+		state.skipCustomFuncValue = v
 	}
 
 	cloned := state.clone(v)

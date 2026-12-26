@@ -119,32 +119,11 @@ func (a *Allocator) clone(val reflect.Value, inCustomFunc bool) reflect.Value {
 	return state.clone(val)
 }
 
-// CloneSlowly recursively deep clone val to a new value with memory allocated from a.
-// It marks all cloned values internally, thus it can clone v with cycle pointer.
-// When called from a custom clone func (inCustomFunc), it uses the single-pass
-// path so that skipCustomFuncValue prevents infinite recursion.
+// CloneSlowly clones val with memory allocated from a, preserving cycles and
+// overlapping slice views as in Slowly. A custom clone function can call
+// CloneSlowly on its input without invoking itself again.
 func (a *Allocator) CloneSlowly(val reflect.Value) reflect.Value {
 	return a.cloneSlowly(val, true)
-}
-
-func (a *Allocator) cloneSlowly(val reflect.Value, inCustomFunc bool) reflect.Value {
-	if !val.IsValid() {
-		return val
-	}
-
-	if inCustomFunc {
-		state := &cloneState{
-			allocator:           a,
-			visited:             visitMap{},
-			invalid:             invalidPointers{},
-			skipCustomFuncValue: val,
-		}
-		cloned := state.clone(val)
-		state.fix(cloned)
-		return cloned
-	}
-
-	return cloneSlowlyTwoPass(a, val)
 }
 
 func (a *Allocator) loadStructType(t reflect.Type) (st structType) {
