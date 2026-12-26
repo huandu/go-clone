@@ -84,3 +84,43 @@ func TestAllocatorCloneSlowly(t *testing.T) {
 	//     - data.Next.Next
 	a.Equal(cnt, 4)
 }
+
+func TestAllocatorCloneSlowlyOverlappingSlices(t *testing.T) {
+	type windows struct {
+		Left, Right []int
+	}
+
+	data := []int{1, 2, 3}
+	src := windows{data[:2:2], data[1:]}
+	check := func(t *testing.T, got windows) {
+		t.Helper()
+		if cap(got.Left) != 2 || cap(got.Right) != 2 {
+			t.Fatal("slice capacity changed")
+		}
+		got.Left[1] = 10
+		if got.Right[0] != 10 || src.Right[0] != 2 {
+			t.Fatal("overlap must be shared only within the clone")
+		}
+	}
+
+	t.Run("direct", func(t *testing.T) {
+		a := NewAllocator(nil, nil)
+		check(t, a.CloneSlowly(reflect.ValueOf(src)).Interface().(windows))
+	})
+
+	t.Run("custom function", func(t *testing.T) {
+		a := NewAllocator(nil, nil)
+		calls := 0
+		a.SetCustomFunc(reflect.TypeOf(src), func(a *Allocator, old, dst reflect.Value) {
+			calls++
+			if calls > 1 {
+				t.Fatal("CloneSlowly re-entered the custom function")
+			}
+			dst.Set(a.CloneSlowly(old))
+		})
+		check(t, MakeCloner(a).CloneSlowly(src).(windows))
+		if calls != 1 {
+			t.Fatal("custom function was skipped")
+		}
+	})
+}
