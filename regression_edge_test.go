@@ -339,3 +339,36 @@ func TestConcurrentCloneWrapAndUndoUnderGC(t *testing.T) {
 		t.Fatal("source was mutated by a concurrent worker")
 	}
 }
+
+func TestSlowlyIndirectFieldPointers(t *testing.T) {
+	type target struct{ P *int }
+	type holder struct {
+		ref   **target
+		box   *interface{}
+		field target
+	}
+
+	t.Run("pointer", func(t *testing.T) {
+		src := &holder{}
+		src.field.P = new(int)
+		ptr := &src.field
+		src.ref = &ptr
+
+		dst := Slowly(src).(*holder)
+		if *dst.ref != &dst.field {
+			t.Fatal("indirect pointer does not refer to the cloned field")
+		}
+	})
+
+	t.Run("interface", func(t *testing.T) {
+		src := &holder{}
+		src.field.P = new(int)
+		var box interface{} = &src.field
+		src.box = &box
+
+		dst := Slowly(src).(*holder)
+		if *dst.box != &dst.field {
+			t.Fatal("boxed pointer does not refer to the cloned field")
+		}
+	})
+}
