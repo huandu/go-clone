@@ -288,13 +288,13 @@ func (a *Allocator) MarkAsOpaquePointer(t reflect.Type) {
 //
 // If fn is nil, remove the custom clone function for type t.
 func (a *Allocator) SetCustomFunc(t reflect.Type, fn Func) {
+	for t != nil && t.Kind() == reflect.Ptr {
+		t = t.Elem()
+	}
+
 	if fn == nil {
 		a.cachedCustomFuncTypes.Delete(t)
 		return
-	}
-
-	for t.Kind() == reflect.Ptr {
-		t = t.Elem()
 	}
 
 	if t.Kind() != reflect.Struct {
