@@ -113,6 +113,20 @@ func makeMapVisit(v reflect.Value) visit {
 	return visit{p: v.Pointer(), t: t}
 }
 
+// normalizePtrType maps a defined pointer type (e.g. type P *T) to its unnamed
+// equivalent (*T). Go allows converting between them without copying the
+// pointee, so all views of one pointer must share the same visit key.
+func normalizePtrType(t reflect.Type) reflect.Type {
+	if t.Name() != "" {
+		return reflect.PtrTo(t.Elem())
+	}
+	return t
+}
+
+func makePtrVisit(v reflect.Value) visit {
+	return visit{p: v.Pointer(), t: normalizePtrType(v.Type())}
+}
+
 type visitMap map[visit]reflect.Value
 type invalidPointers map[visit]reflect.Value
 
@@ -226,13 +240,10 @@ func (state *cloneState) clonePtr(v reflect.Value) reflect.Value {
 	}
 
 	if state.visited != nil {
-		vst := visit{
-			p: v.Pointer(),
-			t: t,
-		}
+		vst := makePtrVisit(v)
 
 		if val, ok := state.visited[vst]; ok {
-			return val
+			return val.Convert(t)
 		}
 	}
 
@@ -240,15 +251,9 @@ func (state *cloneState) clonePtr(v reflect.Value) reflect.Value {
 	elemType := src.Type()
 	elemKind := src.Kind()
 	nv := state.allocator.New(elemType)
-	if nv.Type() != t {
-		nv = nv.Convert(t)
-	}
 
 	if state.visited != nil {
-		vst := visit{
-			p: v.Pointer(),
-			t: t,
-		}
+		vst := makePtrVisit(v)
 		state.visited[vst] = nv
 	}
 
@@ -264,14 +269,11 @@ func (state *cloneState) clonePtr(v reflect.Value) reflect.Value {
 	// If this pointer is the address of a struct field and it's a cycle pointer,
 	// it may be updated.
 	if state.visited != nil {
-		vst := visit{
-			p: v.Pointer(),
-			t: t,
-		}
+		vst := makePtrVisit(v)
 		nv = state.visited[vst]
 	}
 
-	return nv
+	return nv.Convert(t)
 }
 
 func (state *cloneState) cloneSlice(v reflect.Value) reflect.Value {
@@ -503,7 +505,7 @@ func (fix *fixState) fixArray(v reflect.Value) (copied reflect.Value, changed in
 		if kind == reflect.Ptr {
 			vst := visit{
 				p: elem.Pointer(),
-				t: et,
+				t: normalizePtrType(et),
 			}
 
 			if nv, ok := fix.invalid[vst]; ok {
@@ -516,7 +518,7 @@ func (fix *fixState) fixArray(v reflect.Value) (copied reflect.Value, changed in
 					return
 				}
 
-				elem.Set(nv)
+				elem.Set(nv.Convert(et))
 				changed++
 				continue
 			}
@@ -554,7 +556,7 @@ func (fix *fixState) fixInterface(v reflect.Value) (copied reflect.Value, change
 	if kind == reflect.Ptr {
 		vst := visit{
 			p: elem.Pointer(),
-			t: t,
+			t: normalizePtrType(t),
 		}
 
 		if nv, ok := fix.invalid[vst]; ok {
@@ -607,11 +609,11 @@ func (fix *fixState) fixMap(v reflect.Value) (copied reflect.Value, changed int)
 		if elemKind == reflect.Ptr {
 			vst := visit{
 				p: elem.Pointer(),
-				t: et,
+				t: normalizePtrType(et),
 			}
 
 			if nv, ok := fix.invalid[vst]; ok {
-				fixed = nv
+				fixed = nv.Convert(et)
 				c++
 			} else {
 				fixed, c = fix.fixPtr(elem)
@@ -632,11 +634,11 @@ func (fix *fixState) fixMap(v reflect.Value) (copied reflect.Value, changed int)
 		if keyKind == reflect.Ptr {
 			vst := visit{
 				p: key.Pointer(),
-				t: kt,
+				t: normalizePtrType(kt),
 			}
 
 			if nv, ok := fix.invalid[vst]; ok {
-				fixed = nv
+				fixed = nv.Convert(kt)
 				c++
 			} else {
 				fixed, c = fix.fixPtr(key)
@@ -686,13 +688,10 @@ func (fix *fixState) fixPtr(v reflect.Value) (copied reflect.Value, changed int)
 		return
 	}
 
-	vst := visit{
-		p: v.Pointer(),
-		t: v.Type(),
-	}
+	vst := makePtrVisit(v)
 
 	if nv, ok := fix.invalid[vst]; ok {
-		return nv, 1
+		return nv.Convert(v.Type()), 1
 	}
 
 	if _, ok := fix.fixed[vst]; ok {
@@ -739,11 +738,11 @@ func (fix *fixState) fixSlice(v reflect.Value) (copied reflect.Value, changed in
 		if kind == reflect.Ptr {
 			vst := visit{
 				p: elem.Pointer(),
-				t: et,
+				t: normalizePtrType(et),
 			}
 
 			if nv, ok := fix.invalid[vst]; ok {
-				fixed = nv
+				fixed = nv.Convert(et)
 			} else {
 				fixed, c = fix.fixPtr(elem)
 			}
@@ -780,7 +779,7 @@ func (fix *fixState) fixStruct(v reflect.Value) (copied reflect.Value, changed i
 		if ft.Kind() == reflect.Ptr {
 			vst := visit{
 				p: field.Pointer(),
-				t: ft,
+				t: normalizePtrType(ft),
 			}
 
 			if nv, ok := fix.invalid[vst]; ok {
@@ -795,7 +794,7 @@ func (fix *fixState) fixStruct(v reflect.Value) (copied reflect.Value, changed i
 
 				ptr := unsafe.Pointer(v.Addr().Pointer())
 				p := unsafe.Pointer(uintptr(ptr) + pf.Offset)
-				shadowCopy(nv, p)
+				shadowCopy(nv.Convert(ft), p)
 				continue
 			}
 		}
