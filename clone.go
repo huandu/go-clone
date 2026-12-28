@@ -691,8 +691,8 @@ func (fix *fixState) fixPtr(v reflect.Value) (copied reflect.Value, changed int)
 		t: v.Type(),
 	}
 
-	if _, ok := fix.invalid[vst]; ok {
-		panic(fmt.Errorf("go-clone: <bug> invalid pointers must have been fixed in other methods"))
+	if nv, ok := fix.invalid[vst]; ok {
+		return nv, 1
 	}
 
 	if _, ok := fix.fixed[vst]; ok {
@@ -701,8 +701,10 @@ func (fix *fixState) fixPtr(v reflect.Value) (copied reflect.Value, changed int)
 
 	fix.fixed[vst] = struct{}{}
 
-	elem := v.Elem()
-	_, changed = fix.fix(elem)
+	fixed, changed := fix.fix(v.Elem())
+	if fixed.IsValid() {
+		shadowCopy(fixed, unsafe.Pointer(v.Pointer()))
+	}
 	return
 }
 
