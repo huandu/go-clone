@@ -93,9 +93,11 @@ type sliceView struct {
 }
 
 type scanState struct {
-	allocator *Allocator
-	visited   map[visit]struct{}
-	views     []sliceView
+	allocator  *Allocator
+	visited    map[visit]struct{}
+	fieldAddrs map[visit]struct{} // Addresses of all addressable struct fields.
+	ptrVisits  []visit            // Visit keys of all non-nil pointers in the graph.
+	views      []sliceView
 }
 
 func (s *scanState) mark(vst visit) bool {
@@ -143,7 +145,11 @@ func (s *scanState) scan(v reflect.Value) {
 		if v.IsNil() || s.allocator.isOpaquePointer(v.Type()) {
 			return
 		}
-		if !s.mark(visit{p: v.Pointer(), t: v.Type()}) {
+		vst := visit{p: v.Pointer(), t: v.Type()}
+		if s.ptrVisits != nil {
+			s.ptrVisits = append(s.ptrVisits, vst)
+		}
+		if !s.mark(vst) {
 			return
 		}
 		src := v.Elem()
@@ -195,20 +201,22 @@ func (s *scanState) scanStruct(v reflect.Value) {
 	t := v.Type()
 	st := s.allocator.loadStructType(t)
 
-	for _, pf := range st.ZeroFields {
-		_ = pf // zero fields are not cloned
+	// Mirror copyStruct's field-address registration for all addressable
+	// fields so cycle detection behaves identically to the clone pass.
+	for i := 0; i < t.NumField(); i++ {
+		field := v.Field(i)
+		if field.CanAddr() {
+			vst := visit{p: field.Addr().Pointer(), t: reflect.PtrTo(field.Type())}
+			if s.fieldAddrs != nil {
+				s.fieldAddrs[vst] = struct{}{}
+			}
+			s.mark(vst)
+		}
 	}
 
+	// Only fields cloned by copyStruct need their contents scanned.
 	for _, pf := range st.PointerFields {
-		i := int(pf.Index)
-		field := v.Field(i)
-
-		// Mirror copyStruct's field-address registration so cycle detection
-		// behaves identically to the clone pass.
-		if field.CanAddr() {
-			s.mark(visit{p: field.Addr().Pointer(), t: reflect.PtrTo(field.Type())})
-		}
-		s.scan(field)
+		s.scan(v.Field(int(pf.Index)))
 	}
 }
 
@@ -338,16 +346,32 @@ func (allocator *Allocator) cloneSlowly(v reflect.Value, inCustomFunc bool) refl
 	}
 
 	scan := &scanState{
-		allocator: allocator,
-		visited:   make(map[visit]struct{}, 64),
+		allocator:  allocator,
+		visited:    make(map[visit]struct{}, 64),
+		fieldAddrs: make(map[visit]struct{}, 64),
+		ptrVisits:  make([]visit, 0, 64),
 	}
 	scan.scan(v)
 
+	// Only fields whose addresses are actually referenced by pointers need
+	// registration in the clone pass. Intersecting the two sets keeps the
+	// common case (no pointers to struct fields) free of extra map writes.
+	var referencedFields map[visit]struct{}
+	for _, vst := range scan.ptrVisits {
+		if _, ok := scan.fieldAddrs[vst]; ok {
+			if referencedFields == nil {
+				referencedFields = make(map[visit]struct{})
+			}
+			referencedFields[vst] = struct{}{}
+		}
+	}
+
 	state := &cloneState{
-		allocator:     allocator,
-		visited:       make(visitMap, len(scan.visited)),
-		invalid:       invalidPointers{},
-		pendingSlices: planSliceHeaders(scan.views, allocator),
+		allocator:        allocator,
+		visited:          make(visitMap, len(scan.visited)),
+		invalid:          invalidPointers{},
+		referencedFields: referencedFields,
+		pendingSlices:    planSliceHeaders(scan.views, allocator),
 	}
 
 	if inCustomFunc {

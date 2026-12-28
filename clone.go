@@ -80,6 +80,11 @@ type cloneState struct {
 	visited   visitMap
 	invalid   invalidPointers
 
+	// referencedFields holds the field addresses (as visit keys) that some
+	// pointer in the graph refers to. Only these fields need their final
+	// destination address registered in visited/invalid during copyStruct.
+	referencedFields map[visit]struct{}
+
 	// pendingSlices holds pre-allocated slice headers whose elements have not
 	// been cloned yet. It is only used by the two-pass slice alias clone.
 	pendingSlices map[visit]reflect.Value
@@ -160,7 +165,14 @@ func (state *cloneState) copyArray(src, nv reflect.Value) {
 	}
 
 	for i := 0; i < num; i++ {
-		dst.Index(i).Set(state.clone(src.Index(i)))
+		elem := src.Index(i)
+		if elem.Kind() == reflect.Struct && state.allocator.loadStructType(elem.Type()).fn == nil {
+			// Clone struct elements in place so any pointers into their fields
+			// refer to the final destination rather than a temporary copy.
+			state.copyStruct(elem, reflect.NewAt(elem.Type(), unsafe.Pointer(dst.Index(i).UnsafeAddr())))
+		} else {
+			dst.Index(i).Set(state.clone(elem))
+		}
 	}
 }
 
@@ -377,42 +389,61 @@ func (state *cloneState) copyStruct(src, nv reflect.Value) {
 		shadowCopy(reflect.Zero(nv.Elem().Field(pf.Index).Type()), p)
 	}
 
+	// Register the final address of every field that is referenced by a pointer
+	// in the graph. This includes scalar-like fields skipped by PointerFields;
+	// pointers to such fields would otherwise clone the pointee separately.
+	//
+	// See https://github.com/huandu/go-clone/issues/3.
+	if state.referencedFields != nil && state.visited != nil {
+		for i := 0; i < t.NumField(); i++ {
+			field := src.Field(i)
+			if !field.CanAddr() {
+				continue
+			}
+
+			ft := field.Type()
+			vst := visit{
+				p: field.Addr().Pointer(),
+				t: reflect.PtrTo(ft),
+			}
+			if _, ok := state.referencedFields[vst]; !ok {
+				continue
+			}
+
+			dstField := reflect.NewAt(ft, unsafe.Pointer(uintptr(ptr)+t.Field(i).Offset))
+
+			// If the address was already cloned through a pointer, that clone
+			// is a temporary value. Replace it with the real field address and
+			// record an invalid-pointer fixup so all earlier references are repaired.
+			if val, ok := state.visited[vst]; ok {
+				state.invalid[visit{
+					p: val.Pointer(),
+					t: vst.t,
+				}] = dstField
+			}
+
+			state.visited[vst] = dstField
+		}
+	}
+
 	for _, pf := range st.PointerFields {
 		i := int(pf.Index)
 		p := unsafe.Pointer(uintptr(ptr) + pf.Offset)
 		field := src.Field(i)
 
-		// This field can be referenced by a pointer or interface inside itself.
-		// Put the pointer to this field to visited to avoid any error.
-		//
-		// See https://github.com/huandu/go-clone/issues/3.
-		if state.visited != nil && field.CanAddr() {
-			ft := field.Type()
-			fp := field.Addr().Pointer()
-			vst := visit{
-				p: fp,
-				t: reflect.PtrTo(ft),
-			}
-			nv := reflect.NewAt(ft, p)
-
-			// The address of this field was visited, so fp must be a cycle pointer.
-			// As this field is not fully cloned, the val stored in visited[visit] must be wrong.
-			// It must be replaced by nv which will be the right value (it's incomplete right now).
-			//
-			// Unfortunately, if the val was used by previous clone routines,
-			// there is no easy way to fix wrong values - all pointers must be traversed and fixed.
-			if val, ok := state.visited[vst]; ok {
-				state.invalid[visit{
-					p: val.Pointer(),
-					t: vst.t,
-				}] = nv
-			}
-
-			state.visited[vst] = nv
+		switch {
+		case field.Kind() == reflect.Struct && state.allocator.loadStructType(field.Type()).fn == nil:
+			// Clone nested structs in place so that field addresses registered
+			// by their copyStruct refer to the final destination, not a copy.
+			// Custom clone functions assume a freshly zeroed destination, so
+			// structs with a custom func still go through cloneStruct.
+			state.copyStruct(field, reflect.NewAt(field.Type(), p))
+		case field.Kind() == reflect.Array && !state.allocator.isScalar(field.Type().Elem().Kind()):
+			state.copyArray(field, reflect.NewAt(field.Type(), p))
+		default:
+			v := state.clone(field)
+			shadowCopy(v, p)
 		}
-
-		v := state.clone(field)
-		shadowCopy(v, p)
 	}
 }
 
