@@ -124,3 +124,25 @@ func TestAllocatorCloneSlowlyOverlappingSlices(t *testing.T) {
 		}
 	})
 }
+
+func TestSetCustomFuncRemovePointer(t *testing.T) {
+	type item struct{ N int }
+	typ := reflect.TypeOf((*item)(nil))
+	parent := FromHeap()
+	parent.SetCustomFunc(typ, func(_ *Allocator, old, dst reflect.Value) {
+		dst.Set(reflect.ValueOf(item{N: 2}))
+	})
+
+	// Use a fresh child each time so neither clone uses cached struct metadata.
+	clone := func() int {
+		child := NewAllocator(nil, &AllocatorMethods{Parent: parent})
+		return MakeCloner(child).Clone(&item{N: 1}).(*item).N
+	}
+	if got := clone(); got != 2 {
+		t.Fatalf("before removal: got %d, want 2", got)
+	}
+	parent.SetCustomFunc(typ, nil)
+	if got := clone(); got != 1 {
+		t.Fatalf("after removal: got %d, want 1", got)
+	}
+}
