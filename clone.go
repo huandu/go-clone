@@ -103,6 +103,16 @@ func makeSliceVisit(p uintptr, length, cap int, t reflect.Type) visit {
 	return visit{p: p, bounds: uint64(uint32(cap))<<32 | uint64(uint32(length)), t: t}
 }
 
+func makeMapVisit(v reflect.Value) visit {
+	t := v.Type()
+	// Converting between map types with the same underlying type shares the
+	// map. Use the unnamed type to recognize all views of that map.
+	if t.Name() != "" {
+		t = reflect.MapOf(t.Key(), t.Elem())
+	}
+	return visit{p: v.Pointer(), t: t}
+}
+
 type visitMap map[visit]reflect.Value
 type invalidPointers map[visit]reflect.Value
 
@@ -171,13 +181,13 @@ func (state *cloneState) cloneMap(v reflect.Value) reflect.Value {
 
 	t := v.Type()
 
+	var vst visit
 	if state.visited != nil {
-		vst := visit{
-			p: v.Pointer(),
-			t: t,
-		}
-
+		vst = makeMapVisit(v)
 		if val, ok := state.visited[vst]; ok {
+			if val.Type() != t {
+				return val.Convert(t)
+			}
 			return val
 		}
 	}
@@ -185,10 +195,6 @@ func (state *cloneState) cloneMap(v reflect.Value) reflect.Value {
 	nv := state.allocator.MakeMap(t, v.Len())
 
 	if state.visited != nil {
-		vst := visit{
-			p: v.Pointer(),
-			t: t,
-		}
 		state.visited[vst] = nv
 	}
 
@@ -573,10 +579,7 @@ func (fix *fixState) fixMap(v reflect.Value) (copied reflect.Value, changed int)
 	}
 
 	t := v.Type()
-	vst := visit{
-		p: v.Pointer(),
-		t: t,
-	}
+	vst := makeMapVisit(v)
 
 	if _, ok := fix.fixed[vst]; ok {
 		return

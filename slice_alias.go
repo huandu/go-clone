@@ -128,7 +128,7 @@ func (s *scanState) scan(v reflect.Value) {
 			s.scan(v.Elem())
 		}
 	case reflect.Map:
-		if v.IsNil() || !s.mark(visit{p: v.Pointer(), t: v.Type()}) {
+		if v.IsNil() || !s.mark(makeMapVisit(v)) {
 			return
 		}
 		t := v.Type()
