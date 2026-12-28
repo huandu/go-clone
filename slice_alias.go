@@ -145,7 +145,7 @@ func (s *scanState) scan(v reflect.Value) {
 		if v.IsNil() || s.allocator.isOpaquePointer(v.Type()) {
 			return
 		}
-		vst := visit{p: v.Pointer(), t: v.Type()}
+		vst := makePtrVisit(v)
 		s.ptrVisits = append(s.ptrVisits, vst)
 		if !s.mark(vst) {
 			return

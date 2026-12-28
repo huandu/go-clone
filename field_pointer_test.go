@@ -61,6 +61,26 @@ func TestSlowlyScalarLikeFieldPointerIdentity(t *testing.T) {
 	}
 }
 
+func TestSlowlyDefinedPointerToFieldIdentity(t *testing.T) {
+	type intPtr *int
+	type box struct {
+		n int
+		p intPtr
+	}
+
+	src := &box{n: 7}
+	src.p = intPtr(&src.n)
+
+	dst := Slowly(src).(*box)
+	if dst.p != intPtr(&dst.n) || *dst.p != 7 {
+		t.Fatalf("defined pointer to field not repaired: p=%p want=%p", dst.p, &dst.n)
+	}
+	*dst.p = 11
+	if dst.n != 11 || src.n != 7 {
+		t.Fatal("writing through the repaired defined pointer did not affect the cloned field")
+	}
+}
+
 func TestSlowlyArrayElementFieldPointerIdentity(t *testing.T) {
 	type box struct {
 		n int
