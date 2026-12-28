@@ -146,3 +146,17 @@ func TestSetCustomFuncRemovePointer(t *testing.T) {
 		t.Fatalf("after removal: got %d, want 1", got)
 	}
 }
+
+func TestSetCustomFuncNilType(t *testing.T) {
+	type item struct{ N int }
+
+	a := FromHeap()
+	a.SetCustomFunc(nil, func(_ *Allocator, old, dst reflect.Value) {
+		dst.Set(reflect.ValueOf(item{N: 2}))
+	})
+	a.SetCustomFunc(nil, nil)
+
+	if got := MakeCloner(a).Clone(&item{N: 1}).(*item).N; got != 1 {
+		t.Fatalf("nil type should be ignored, got %d, want 1", got)
+	}
+}

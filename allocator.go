@@ -292,6 +292,10 @@ func (a *Allocator) SetCustomFunc(t reflect.Type, fn Func) {
 		t = t.Elem()
 	}
 
+	if t == nil {
+		return
+	}
+
 	if fn == nil {
 		a.cachedCustomFuncTypes.Delete(t)
 		return
