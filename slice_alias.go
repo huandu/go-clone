@@ -95,8 +95,8 @@ type sliceView struct {
 type scanState struct {
 	allocator  *Allocator
 	visited    map[visit]struct{}
-	fieldAddrs map[visit]struct{} // Addresses of all addressable struct fields.
-	ptrVisits  []visit            // Visit keys of all non-nil pointers in the graph.
+	fieldAddrs []visit // Addresses of all addressable struct fields.
+	ptrVisits  []visit // Visit keys of all non-nil pointers in the graph.
 	views      []sliceView
 }
 
@@ -146,9 +146,7 @@ func (s *scanState) scan(v reflect.Value) {
 			return
 		}
 		vst := visit{p: v.Pointer(), t: v.Type()}
-		if s.ptrVisits != nil {
-			s.ptrVisits = append(s.ptrVisits, vst)
-		}
+		s.ptrVisits = append(s.ptrVisits, vst)
 		if !s.mark(vst) {
 			return
 		}
@@ -207,9 +205,7 @@ func (s *scanState) scanStruct(v reflect.Value) {
 		field := v.Field(i)
 		if field.CanAddr() {
 			vst := visit{p: field.Addr().Pointer(), t: reflect.PtrTo(field.Type())}
-			if s.fieldAddrs != nil {
-				s.fieldAddrs[vst] = struct{}{}
-			}
+			s.fieldAddrs = append(s.fieldAddrs, vst)
 			s.mark(vst)
 		}
 	}
@@ -346,23 +342,27 @@ func (allocator *Allocator) cloneSlowly(v reflect.Value, inCustomFunc bool) refl
 	}
 
 	scan := &scanState{
-		allocator:  allocator,
-		visited:    make(map[visit]struct{}, 64),
-		fieldAddrs: make(map[visit]struct{}, 64),
-		ptrVisits:  make([]visit, 0, 64),
+		allocator: allocator,
+		visited:   make(map[visit]struct{}, 64),
 	}
 	scan.scan(v)
 
 	// Only fields whose addresses are actually referenced by pointers need
-	// registration in the clone pass. Intersecting the two sets keeps the
-	// common case (no pointers to struct fields) free of extra map writes.
+	// registration in the clone pass. Use lazily grown slices during the scan
+	// so graphs without field pointers avoid extra map allocations.
 	var referencedFields map[visit]struct{}
-	for _, vst := range scan.ptrVisits {
-		if _, ok := scan.fieldAddrs[vst]; ok {
-			if referencedFields == nil {
-				referencedFields = make(map[visit]struct{})
+	if len(scan.ptrVisits) > 0 && len(scan.fieldAddrs) > 0 {
+		ptrs := make(map[visit]struct{}, len(scan.ptrVisits))
+		for _, vst := range scan.ptrVisits {
+			ptrs[vst] = struct{}{}
+		}
+		for _, vst := range scan.fieldAddrs {
+			if _, ok := ptrs[vst]; ok {
+				if referencedFields == nil {
+					referencedFields = make(map[visit]struct{})
+				}
+				referencedFields[vst] = struct{}{}
 			}
-			referencedFields[vst] = struct{}{}
 		}
 	}
 
