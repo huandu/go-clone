@@ -143,7 +143,7 @@ func (s *scanState) scan(v reflect.Value) {
 		if v.IsNil() || s.allocator.isOpaquePointer(v.Type()) {
 			return
 		}
-		if !s.mark(visit{p: v.Pointer(), t: v.Type()}) {
+		if !s.mark(makePtrVisit(v)) {
 			return
 		}
 		src := v.Elem()
