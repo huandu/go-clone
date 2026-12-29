@@ -121,6 +121,7 @@ func init() {
 // Here is a list of types marked as scalar by default:
 //   - time.Time
 //   - reflect.Value
+//   - netip.Addr, netip.Prefix and netip.AddrPort (Go 1.18+)
 func MarkAsScalar(t reflect.Type) {
 	defaultAllocator.MarkAsScalar(t)
 }
