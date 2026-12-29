@@ -101,3 +101,40 @@ func TestSlowlyArrayElementFieldPointerIdentity(t *testing.T) {
 			dst.P, &dst.A[1].n)
 	}
 }
+
+func TestSlowlySliceElementFieldPointerIdentity(t *testing.T) {
+	type box struct {
+		n int
+		p *int
+	}
+
+	src := make([]box, 2)
+	src[1].n = 7
+	src[0].p = &src[1].n
+	src[1].p = &src[1].n
+
+	dst := Slowly(src).([]box)
+	if dst[0].p != &dst[1].n || dst[1].p != &dst[1].n {
+		t.Fatal("pointers to the second element's field did not follow the cloned slice")
+	}
+	*dst[0].p = 9
+	if dst[1].n != 9 || src[1].n != 7 {
+		t.Fatal("writing through the pointer should update only the cloned field")
+	}
+}
+
+func TestSlowlySliceScalarFieldPointerIdentity(t *testing.T) {
+	type item struct{ n int }
+	type root struct {
+		items []item
+		ref   *int
+	}
+
+	src := &root{items: []item{{n: 7}}}
+	src.ref = &src.items[0].n
+
+	dst := Slowly(src).(*root)
+	if dst.ref != &dst.items[0].n || *dst.ref != 7 {
+		t.Fatal("pointer to a field in a scalar-only slice element was cloned separately")
+	}
+}

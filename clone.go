@@ -332,6 +332,12 @@ func (state *cloneState) cloneSlice(v reflect.Value) reflect.Value {
 			src := unsafe.Pointer(v.Pointer())
 			copyBytes(dst, src, uintptr(num)*et.Size())
 		}
+	} else if state.referencedFields != nil && et.Kind() == reflect.Struct && state.allocator.loadStructType(et).fn == nil {
+		// Register field addresses in the final backing array, not in a
+		// temporary struct. Custom clone functions still need a zero value.
+		for i := 0; i < num; i++ {
+			state.copyStruct(v.Index(i), nv.Index(i).Addr())
+		}
 	} else {
 		for i := 0; i < num; i++ {
 			nv.Index(i).Set(state.clone(v.Index(i)))
@@ -375,7 +381,10 @@ func (state *cloneState) copyStruct(src, nv reflect.Value) {
 	ptr := unsafe.Pointer(nv.Pointer())
 
 	if st.Init(state.allocator, src, nv, state.skipCustomFuncValue == src) {
-		return
+		// Even a struct copied by value can have a field referenced elsewhere.
+		if st.fn != nil || state.referencedFields == nil {
+			return
+		}
 	}
 
 	for _, pf := range st.ZeroFields {
