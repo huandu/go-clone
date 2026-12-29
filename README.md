@@ -164,6 +164,7 @@ Currently, following types are marked as scalar by default.
 
 - `time.Time`
 - `reflect.Value`
+- `netip.Addr`, `netip.Prefix` and `netip.AddrPort` (Go 1.18+)
 
 If there is any type defined in built-in package should be considered as scalar, please open new issue to let me know.
 I will update the default.
