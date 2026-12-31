@@ -45,6 +45,28 @@ func TestChannelDirections(t *testing.T) {
 	}
 }
 
+func TestSlowlyChannelMapKey(t *testing.T) {
+	type registry struct {
+		Events chan int
+		Names  map[chan int]string
+	}
+
+	ch := make(chan int, 1)
+	ch <- 42
+	src := registry{Events: ch, Names: map[chan int]string{ch: "events"}}
+	dst := Slowly(src).(registry)
+
+	if dst.Names[dst.Events] != "events" {
+		t.Fatal("cloned channel no longer matches its map key")
+	}
+	if dst.Events == nil || dst.Events == ch || cap(dst.Events) != 1 || len(dst.Events) != 0 {
+		t.Fatal("expected a fresh, empty channel with the original capacity")
+	}
+	if len(ch) != 1 {
+		t.Fatal("cloning consumed the source channel")
+	}
+}
+
 func TestCustomChannelAllocator(t *testing.T) {
 	for _, slow := range []bool{false, true} {
 		name := "Clone"
