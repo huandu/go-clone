@@ -184,6 +184,9 @@ func (state *cloneState) copyArray(src, nv reflect.Value) {
 			// Clone struct elements in place so any pointers into their fields
 			// refer to the final destination rather than a temporary copy.
 			state.copyStruct(elem, reflect.NewAt(elem.Type(), unsafe.Pointer(dst.Index(i).UnsafeAddr())))
+		} else if elem.Kind() == reflect.Array && state.referencedFields != nil {
+			// Nested arrays must also register their fields at the final destination.
+			state.copyArray(elem, dst.Index(i).Addr())
 		} else {
 			dst.Index(i).Set(state.clone(elem))
 		}
@@ -337,6 +340,10 @@ func (state *cloneState) cloneSlice(v reflect.Value) reflect.Value {
 		// temporary struct. Custom clone functions still need a zero value.
 		for i := 0; i < num; i++ {
 			state.copyStruct(v.Index(i), nv.Index(i).Addr())
+		}
+	} else if state.referencedFields != nil && et.Kind() == reflect.Array {
+		for i := 0; i < num; i++ {
+			state.copyArray(v.Index(i), nv.Index(i).Addr())
 		}
 	} else {
 		for i := 0; i < num; i++ {

@@ -138,3 +138,34 @@ func TestSlowlySliceScalarFieldPointerIdentity(t *testing.T) {
 		t.Fatal("pointer to a field in a scalar-only slice element was cloned separately")
 	}
 }
+
+func TestSlowlyNestedArrayFieldPointerIdentity(t *testing.T) {
+	type cell struct {
+		value int
+		link  *int
+	}
+	type row [2]cell
+
+	var src [2]row
+	src[1][1].value = 7
+	src[0][0].link = &src[1][1].value
+	src[1][1].link = &src[1][1].value
+
+	check := func(t *testing.T, dst []row) {
+		t.Helper()
+		if dst[0][0].link != &dst[1][1].value || dst[1][1].link != &dst[1][1].value {
+			t.Fatal("pointers to the last cell's field did not follow the cloned row")
+		}
+		*dst[0][0].link = 9
+		if dst[1][1].value != 9 || src[1][1].value != 7 {
+			t.Fatal("writing through the pointer should update only the cloned cell")
+		}
+	}
+
+	t.Run("array", func(t *testing.T) {
+		check(t, Slowly(&src).(*[2]row)[:])
+	})
+	t.Run("slice", func(t *testing.T) {
+		check(t, Slowly(src[:]).([]row))
+	})
+}
