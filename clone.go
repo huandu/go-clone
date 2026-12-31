@@ -57,6 +57,9 @@ func clone(allocator *Allocator, v interface{}) interface{} {
 // incompatible GC pointer layouts) are treated as unrelated memory regions and
 // cloned into separate backing arrays.
 //
+// Repeated references to the same non-nil channel of the same type share
+// one new empty channel.
+//
 // It performs a read-only scan before cloning to plan the merged backing
 // arrays, so it is slower than Clone and is intended for cases where cycle
 // pointers or slice aliasing matter. Otherwise Slowly works the same as Clone.
@@ -144,7 +147,7 @@ func (state *cloneState) clone(v reflect.Value) reflect.Value {
 	case reflect.Array:
 		return state.cloneArray(v)
 	case reflect.Chan:
-		return state.allocator.MakeChan(v.Type(), v.Cap())
+		return state.cloneChan(v)
 	case reflect.Interface:
 		return state.cloneInterface(v)
 	case reflect.Map:
@@ -188,6 +191,21 @@ func (state *cloneState) copyArray(src, nv reflect.Value) {
 			dst.Index(i).Set(state.clone(elem))
 		}
 	}
+}
+
+func (state *cloneState) cloneChan(v reflect.Value) reflect.Value {
+	if state.visited == nil || v.IsNil() {
+		return state.allocator.MakeChan(v.Type(), v.Cap())
+	}
+
+	key := visit{p: v.Pointer(), t: v.Type()}
+	if ch, ok := state.visited[key]; ok {
+		return ch
+	}
+
+	ch := state.allocator.MakeChan(v.Type(), v.Cap())
+	state.visited[key] = ch
+	return ch
 }
 
 func (state *cloneState) cloneInterface(v reflect.Value) reflect.Value {
