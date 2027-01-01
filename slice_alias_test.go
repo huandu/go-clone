@@ -50,6 +50,50 @@ func TestTwoPassOverlappingOffsets(t *testing.T) {
 	}
 }
 
+func TestSlowlySliceElementCycle(t *testing.T) {
+	type node struct {
+		value int
+		next  *node
+	}
+	src := []node{{value: 1}, {value: 2}}
+	src[0].next = &src[1]
+	src[1].next = &src[0]
+
+	dst := Slowly(src).([]node)
+	if dst[0].next != &dst[1] || dst[1].next != &dst[0] {
+		t.Fatal("cycle does not point to the cloned slice elements")
+	}
+	dst[0].next.value = 3
+	if dst[1].value != 3 || src[1].value != 2 {
+		t.Fatal("writing through next should update only the cloned element")
+	}
+}
+
+func TestSlowlyPointerIntoOverlappingSlices(t *testing.T) {
+	type intPtr *int
+	type pair struct {
+		before interface{}
+		left   []int
+		right  []int
+		after  *int
+	}
+	data := []int{1, 2, 3}
+	src := pair{intPtr(&data[1]), data[:2], data[1:], &data[2]}
+
+	dst := Slowly(src).(pair)
+	before, ok := dst.before.(intPtr)
+	if !ok {
+		t.Fatalf("pointer type changed from %T to %T", src.before, dst.before)
+	}
+	if before != &dst.left[1] || before != &dst.right[0] || dst.after != &dst.right[1] {
+		t.Fatal("pointers do not refer to the cloned slice elements")
+	}
+	*before = 4
+	if dst.right[0] != 4 || data[1] != 2 {
+		t.Fatal("writing through the pointer should update only the cloned views")
+	}
+}
+
 func TestTwoPassCompatibleTypes(t *testing.T) {
 	// name alias with identical layout
 	type myInt int

@@ -331,6 +331,31 @@ func planSliceHeaders(views []sliceView, allocator *Allocator) map[visit]reflect
 	return pending
 }
 
+// Register referenced elements before copying the slice so cycles between
+// elements resolve to the cloned backing array. Search the scanned pointers
+// instead of walking every element of a potentially large scalar slice.
+func (state *cloneState) registerSliceElements(start uintptr, dst reflect.Value) {
+	ptrs := state.ptrVisits
+	if len(ptrs) == 0 || dst.Len() == 0 {
+		return
+	}
+	elem := dst.Type().Elem()
+	size := elem.Size()
+	if size == 0 {
+		return
+	}
+
+	end := start + uintptr(dst.Len())*size
+	i := sort.Search(len(ptrs), func(i int) bool { return ptrs[i].p >= start })
+	for ; i < len(ptrs) && ptrs[i].p < end; i++ {
+		ptr := ptrs[i]
+		offset := ptr.p - start
+		if ptr.t.Elem() == elem && offset%size == 0 {
+			state.registerAddress(ptr, dst.Index(int(offset/size)).Addr())
+		}
+	}
+}
+
 // cloneSlowly performs a read-only first pass to collect all slice views,
 // merges overlapping views of compatible types into shared backing arrays, and
 // then runs the clone pass with every slice destination pre-allocated. Because
@@ -372,6 +397,14 @@ func (allocator *Allocator) cloneSlowly(v reflect.Value, inCustomFunc bool) refl
 		invalid:          invalidPointers{},
 		referencedFields: referencedFields,
 		pendingSlices:    planSliceHeaders(scan.views, allocator),
+	}
+
+	if len(scan.views) != 0 {
+		ptrs := scan.ptrVisits
+		if len(ptrs) > 1 {
+			sort.Slice(ptrs, func(i, j int) bool { return ptrs[i].p < ptrs[j].p })
+		}
+		state.ptrVisits = ptrs
 	}
 
 	if inCustomFunc {

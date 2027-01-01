@@ -89,6 +89,9 @@ type cloneState struct {
 	// been cloned yet. It is only used by the two-pass slice alias clone.
 	pendingSlices map[visit]reflect.Value
 
+	// ptrVisits is sorted by address to find pointers into each slice.
+	ptrVisits []visit
+
 	// The value that should not be cloned by custom func.
 	// It's useful to avoid infinite loop when custom func calls allocator.Clone().
 	skipCustomFuncValue reflect.Value
@@ -278,8 +281,7 @@ func (state *cloneState) clonePtr(v reflect.Value) reflect.Value {
 		nv.Elem().Set(state.clone(src))
 	}
 
-	// If this pointer is the address of a struct field and it's a cycle pointer,
-	// it may be updated.
+	// A cycle through a struct field or slice element may have updated its address.
 	if state.visited != nil {
 		vst := makePtrVisit(v)
 		nv = state.visited[vst]
@@ -318,6 +320,7 @@ func (state *cloneState) cloneSlice(v reflect.Value) reflect.Value {
 
 	if state.visited != nil {
 		state.visited[vst] = nv
+		state.registerSliceElements(vst.p, nv)
 	}
 
 	// For scalar slice, copy underlying values directly.
@@ -422,18 +425,7 @@ func (state *cloneState) copyStruct(src, nv reflect.Value) {
 			}
 
 			dstField := reflect.NewAt(ft, unsafe.Pointer(uintptr(ptr)+t.Field(i).Offset))
-
-			// If the address was already cloned through a pointer, that clone
-			// is a temporary value. Replace it with the real field address and
-			// record an invalid-pointer fixup so all earlier references are repaired.
-			if val, ok := state.visited[vst]; ok {
-				state.invalid[visit{
-					p: val.Pointer(),
-					t: vst.t,
-				}] = dstField
-			}
-
-			state.visited[vst] = dstField
+			state.registerAddress(vst, dstField)
 		}
 	}
 
@@ -456,6 +448,15 @@ func (state *cloneState) copyStruct(src, nv reflect.Value) {
 			shadowCopy(v, p)
 		}
 	}
+}
+
+// A field or slice element may have been cloned through a pointer before
+// its container. Redirect earlier references to its final address.
+func (state *cloneState) registerAddress(vst visit, dst reflect.Value) {
+	if old, ok := state.visited[vst]; ok && old.Pointer() != dst.Pointer() {
+		state.invalid[visit{p: old.Pointer(), t: vst.t}] = dst
+	}
+	state.visited[vst] = dst
 }
 
 // readable exposes private fields for typed reflect stores.
@@ -589,24 +590,8 @@ func (fix *fixState) fixInterface(v reflect.Value) (copied reflect.Value, change
 		return
 	}
 
-	elem := v.Elem()
-	t := elem.Type()
-	kind := elem.Kind()
-
-	if kind == reflect.Ptr {
-		vst := visit{
-			p: elem.Pointer(),
-			t: normalizePtrType(t),
-		}
-
-		if nv, ok := fix.invalid[vst]; ok {
-			copied = nv.Convert(v.Type())
-			changed++
-			return
-		}
-	}
-
-	copied, changed = fix.fix(elem)
+	// Let fixPtr restore a defined pointer's type before boxing it again.
+	copied, changed = fix.fix(v.Elem())
 
 	if copied.IsValid() {
 		copied = copied.Convert(v.Type())
