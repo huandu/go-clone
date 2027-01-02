@@ -17,6 +17,10 @@ type structType struct {
 	ZeroFields    []structFieldSize
 	PointerFields []structFieldType
 	fn            Func
+
+	// Structs and arrays of structs copied in bulk may still contain
+	// fields whose addresses must be preserved by Slowly.
+	shadowStructFields []int
 }
 
 type structFieldSize struct {

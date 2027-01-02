@@ -4,6 +4,75 @@ package clone
 
 import "testing"
 
+func TestSlowlyRepairsFieldPointerAcrossNestedCopies(t *testing.T) {
+	type intPtr *int
+	type node struct {
+		n    int
+		self *node
+	}
+	type box struct{ item node }
+	type holder struct {
+		ref   interface{}
+		refs  map[interface{}]*int
+		item  *node
+		owner *box
+	}
+
+	// Visit n before item, then item before its owner. Both copies of n
+	// are temporary until the node is copied into the cloned box.
+	src := &holder{owner: &box{}}
+	src.item = &src.owner.item
+	src.item.n = 7
+	src.item.self = src.item
+	src.ref = intPtr(&src.item.n)
+	src.refs = map[interface{}]*int{src.ref: &src.item.n}
+
+	dst := Slowly(src).(*holder)
+	if dst.item != &dst.owner.item || dst.item.self != dst.item {
+		t.Fatal("the cloned node lost its owner or self-reference")
+	}
+	want := &dst.owner.item.n
+	if dst.ref != intPtr(want) {
+		t.Errorf("ref = %T(%p), want intPtr(%p)", dst.ref, dst.ref, want)
+	}
+	if len(dst.refs) != 1 || dst.refs[intPtr(want)] != want {
+		t.Error("map key and value must both point to the final field")
+	}
+	*dst.ref.(intPtr) = 9
+	if dst.item.n != 9 || src.item.n != 7 {
+		t.Fatal("writing through the interface should update only the cloned field")
+	}
+}
+
+func TestSlowlyNestedScalarFieldPointers(t *testing.T) {
+	type item struct{ n int }
+	type box struct {
+		first item
+		more  [2]item
+	}
+	type holder struct {
+		early interface{}
+		item  *item
+		owner *box
+		late  *int
+	}
+
+	// Both nested fields are copied by value. Visit one field through a
+	// temporary copy of its owner and the other only after copying the box.
+	src := &holder{owner: &box{}}
+	src.item = &src.owner.first
+	src.early = &src.item.n
+	src.late = &src.owner.more[1].n
+
+	dst := Slowly(src).(*holder)
+	if dst.item != &dst.owner.first || dst.early != &dst.owner.first.n {
+		t.Error("early pointer did not follow the nested field into the cloned box")
+	}
+	if dst.late != &dst.owner.more[1].n {
+		t.Error("late pointer missed the field in the cloned array")
+	}
+}
+
 func TestSlowlyNestedStructFieldPointerIdentity(t *testing.T) {
 	type fieldNode struct{ P *int }
 	type namedMap map[string]*fieldNode

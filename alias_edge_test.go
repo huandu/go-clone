@@ -188,3 +188,31 @@ func TestSlowlyDefinedPointerInvalidRepair(t *testing.T) {
 		t.Fatalf("interface elem = %p, want %p", dst.I, want)
 	}
 }
+
+func TestSlowlyPreservesDefinedPointerInInterfaceDuringRepair(t *testing.T) {
+	type intPtr *int
+	type box struct{ n int }
+	type holder struct {
+		ref  interface{}
+		keys map[interface{}]int
+		box  *box
+	}
+
+	// Visit the pointers before their owner so they need repair once box is cloned.
+	src := &holder{box: &box{n: 7}}
+	p := &src.box.n
+	src.ref = intPtr(p)
+	src.keys = map[interface{}]int{p: 1, intPtr(p): 2}
+
+	dst := Slowly(src).(*holder)
+	if dst.box == src.box || dst.box.n != 7 {
+		t.Fatal("expected an independent copy of the box")
+	}
+	want := &dst.box.n
+	if dst.ref != intPtr(want) {
+		t.Errorf("ref = %T(%p), want intPtr(%p)", dst.ref, dst.ref, want)
+	}
+	if len(dst.keys) != 2 || dst.keys[want] != 1 || dst.keys[intPtr(want)] != 2 {
+		t.Errorf("plain and defined pointer keys were not preserved: %#v", dst.keys)
+	}
+}

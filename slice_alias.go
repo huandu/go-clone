@@ -201,14 +201,10 @@ func (s *scanState) scanStruct(v reflect.Value) {
 
 	// Mirror copyStruct's field-address registration for all addressable
 	// fields so cycle detection behaves identically to the clone pass.
-	for i := 0; i < t.NumField(); i++ {
-		field := v.Field(i)
-		if field.CanAddr() {
-			vst := visit{p: field.Addr().Pointer(), t: reflect.PtrTo(field.Type())}
-			s.fieldAddrs = append(s.fieldAddrs, vst)
-			s.mark(vst)
-		}
-	}
+	s.allocator.walkFieldAddrs(v, st, func(vst visit) {
+		s.fieldAddrs = append(s.fieldAddrs, vst)
+		s.mark(vst)
+	})
 
 	// Only fields cloned by copyStruct need their contents scanned.
 	for _, pf := range st.PointerFields {

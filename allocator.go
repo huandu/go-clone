@@ -136,6 +136,7 @@ func (a *Allocator) loadStructType(t reflect.Type) (st structType) {
 	num := t.NumField()
 	zeroFields := make([]structFieldSize, 0, num)
 	pointerFields := make([]structFieldType, 0, num)
+	var shadowStructFields []int
 
 	// Find pointer fields in depth-first order.
 	for i := 0; i < num; i++ {
@@ -172,11 +173,13 @@ func (a *Allocator) loadStructType(t reflect.Type) (st structType) {
 
 			if elem.Kind() == reflect.Struct {
 				if fst := a.loadStructType(elem); fst.CanShadowCopy() {
+					shadowStructFields = append(shadowStructFields, i)
 					continue
 				}
 			}
 		case reflect.Struct:
 			if fst := a.loadStructType(ft); fst.CanShadowCopy() {
+				shadowStructFields = append(shadowStructFields, i)
 				continue
 			}
 		}
@@ -187,7 +190,7 @@ func (a *Allocator) loadStructType(t reflect.Type) (st structType) {
 		})
 	}
 
-	st = structType{}
+	st = structType{shadowStructFields: shadowStructFields}
 
 	if len(zeroFields) != 0 {
 		st.ZeroFields = append(st.ZeroFields, zeroFields...)
