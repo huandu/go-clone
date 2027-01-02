@@ -133,7 +133,10 @@ func makePtrVisit(v reflect.Value) visit {
 }
 
 type visitMap map[visit]reflect.Value
-type invalidPointers map[visit]reflect.Value
+
+// invalidPointers maps each temporary destination back to its source field.
+// Only visited holds the final destination once all enclosing structs are cloned.
+type invalidPointers map[visit]visit
 
 func (state *cloneState) clone(v reflect.Value) reflect.Value {
 	if state.allocator.isScalar(v.Kind()) {
@@ -375,6 +378,28 @@ func (state *cloneState) cloneString(v reflect.Value) reflect.Value {
 	return nv.Elem()
 }
 
+// walkFieldAddrs visits all fields copied in one struct assignment. Nested
+// structs that need deep copying are visited by their own scan and copy calls.
+func (a *Allocator) walkFieldAddrs(v reflect.Value, st structType, fn func(visit)) {
+	if !v.CanAddr() {
+		return
+	}
+	for i := 0; i < v.NumField(); i++ {
+		fn(makePtrVisit(v.Field(i).Addr()))
+	}
+	for _, i := range st.shadowStructFields {
+		field := v.Field(i)
+		if field.Kind() == reflect.Array {
+			elem := a.loadStructType(field.Type().Elem())
+			for j := 0; j < field.Len(); j++ {
+				a.walkFieldAddrs(field.Index(j), elem, fn)
+			}
+		} else {
+			a.walkFieldAddrs(field, a.loadStructType(field.Type()), fn)
+		}
+	}
+}
+
 func (state *cloneState) copyStruct(src, nv reflect.Value) {
 	t := src.Type()
 	st := state.allocator.loadStructType(t)
@@ -406,35 +431,22 @@ func (state *cloneState) copyStruct(src, nv reflect.Value) {
 	//
 	// See https://github.com/huandu/go-clone/issues/3.
 	if state.referencedFields != nil && state.visited != nil {
-		for i := 0; i < t.NumField(); i++ {
-			field := src.Field(i)
-			if !field.CanAddr() {
-				continue
-			}
-
-			ft := field.Type()
-			vst := visit{
-				p: field.Addr().Pointer(),
-				t: reflect.PtrTo(ft),
-			}
+		state.allocator.walkFieldAddrs(src, st, func(vst visit) {
 			if _, ok := state.referencedFields[vst]; !ok {
-				continue
+				return
 			}
 
-			dstField := reflect.NewAt(ft, unsafe.Pointer(uintptr(ptr)+t.Field(i).Offset))
+			offset := vst.p - src.UnsafeAddr()
+			dstField := reflect.NewAt(vst.t.Elem(), unsafe.Pointer(uintptr(ptr)+offset))
 
-			// If the address was already cloned through a pointer, that clone
-			// is a temporary value. Replace it with the real field address and
-			// record an invalid-pointer fixup so all earlier references are repaired.
-			if val, ok := state.visited[vst]; ok {
-				state.invalid[visit{
-					p: val.Pointer(),
-					t: vst.t,
-				}] = dstField
+			// An enclosing struct may itself be a temporary copy. Resolve
+			// earlier pointers through the source field after cloning finishes.
+			if val, ok := state.visited[vst]; ok && val.Pointer() != dstField.Pointer() {
+				state.invalid[makePtrVisit(val)] = vst
 			}
 
 			state.visited[vst] = dstField
-		}
+		})
 	}
 
 	for _, pf := range st.PointerFields {
@@ -483,6 +495,7 @@ func (state *cloneState) fix(v reflect.Value) {
 		allocator: state.allocator,
 		fixed:     fixMap{},
 		invalid:   state.invalid,
+		visited:   state.visited,
 	}
 	fix.fix(v)
 }
@@ -491,9 +504,18 @@ type fixState struct {
 	allocator *Allocator
 	fixed     fixMap
 	invalid   invalidPointers
+	visited   visitMap
 }
 
 type fixMap map[visit]struct{}
+
+func (fix *fixState) replacement(vst visit) (reflect.Value, bool) {
+	src, ok := fix.invalid[vst]
+	if !ok {
+		return reflect.Value{}, false
+	}
+	return fix.visited[src], true
+}
 
 func (fix *fixState) new(t reflect.Type) reflect.Value {
 	return fix.allocator.New(t)
@@ -548,7 +570,7 @@ func (fix *fixState) fixArray(v reflect.Value) (copied reflect.Value, changed in
 				t: normalizePtrType(et),
 			}
 
-			if nv, ok := fix.invalid[vst]; ok {
+			if nv, ok := fix.replacement(vst); ok {
 				// If elem cannot be set, v must be copied to make it settable.
 				// Don't do it unless there is no other choices.
 				if !elem.CanSet() {
@@ -589,24 +611,8 @@ func (fix *fixState) fixInterface(v reflect.Value) (copied reflect.Value, change
 		return
 	}
 
-	elem := v.Elem()
-	t := elem.Type()
-	kind := elem.Kind()
-
-	if kind == reflect.Ptr {
-		vst := visit{
-			p: elem.Pointer(),
-			t: normalizePtrType(t),
-		}
-
-		if nv, ok := fix.invalid[vst]; ok {
-			copied = nv.Convert(v.Type())
-			changed++
-			return
-		}
-	}
-
-	copied, changed = fix.fix(elem)
+	// Let fixPtr restore the dynamic pointer type before boxing it in the interface.
+	copied, changed = fix.fix(v.Elem())
 
 	if copied.IsValid() {
 		copied = copied.Convert(v.Type())
@@ -652,7 +658,7 @@ func (fix *fixState) fixMap(v reflect.Value) (copied reflect.Value, changed int)
 				t: normalizePtrType(et),
 			}
 
-			if nv, ok := fix.invalid[vst]; ok {
+			if nv, ok := fix.replacement(vst); ok {
 				fixed = nv.Convert(et)
 				c++
 			} else {
@@ -677,7 +683,7 @@ func (fix *fixState) fixMap(v reflect.Value) (copied reflect.Value, changed int)
 				t: normalizePtrType(kt),
 			}
 
-			if nv, ok := fix.invalid[vst]; ok {
+			if nv, ok := fix.replacement(vst); ok {
 				fixed = nv.Convert(kt)
 				c++
 			} else {
@@ -730,7 +736,7 @@ func (fix *fixState) fixPtr(v reflect.Value) (copied reflect.Value, changed int)
 
 	vst := makePtrVisit(v)
 
-	if nv, ok := fix.invalid[vst]; ok {
+	if nv, ok := fix.replacement(vst); ok {
 		return nv.Convert(v.Type()), 1
 	}
 
@@ -781,7 +787,7 @@ func (fix *fixState) fixSlice(v reflect.Value) (copied reflect.Value, changed in
 				t: normalizePtrType(et),
 			}
 
-			if nv, ok := fix.invalid[vst]; ok {
+			if nv, ok := fix.replacement(vst); ok {
 				fixed = nv.Convert(et)
 			} else {
 				fixed, c = fix.fixPtr(elem)
@@ -822,7 +828,7 @@ func (fix *fixState) fixStruct(v reflect.Value) (copied reflect.Value, changed i
 				t: normalizePtrType(ft),
 			}
 
-			if nv, ok := fix.invalid[vst]; ok {
+			if nv, ok := fix.replacement(vst); ok {
 				// If v is not addressable, a new struct must be allocated.
 				// Don't do it unless there is no other choices.
 				if !v.CanAddr() {
