@@ -33,7 +33,7 @@ func TestSlowlyRepairsFieldPointerAcrossNestedCopies(t *testing.T) {
 	}
 	want := &dst.owner.item.n
 	if dst.ref != intPtr(want) {
-		t.Errorf("ref = %T(%p), want intPtr(%p)", dst.ref, dst.ref, want)
+		t.Fatalf("ref = %T(%p), want intPtr(%p)", dst.ref, dst.ref, want)
 	}
 	if len(dst.refs) != 1 || dst.refs[intPtr(want)] != want {
 		t.Error("map key and value must both point to the final field")
